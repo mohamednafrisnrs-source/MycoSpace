@@ -43,7 +43,7 @@ class TestZone:
     def test_valid(self):
         z = Zone("A", "Zone A", "100", frozenset({StorageClass.AMBIENT}))
         assert z.capacity_m3 == Decimal("100")
-        assert z.warning_level_m3 == Decimal("85.00")
+        assert z.warning_level_m3 == Decimal("95.00")
 
     @pytest.mark.parametrize("cap", ["0", "-1"])
     def test_capacity_positive(self, cap):

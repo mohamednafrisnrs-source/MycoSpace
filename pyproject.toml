@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mycospace"
-version = "0.1.0"
-description = "MycoSpace Phase 1: deterministic warehouse simulation engine"
+version = "0.2.0"
+description = "MycoSpace Phase 2: deterministic warehouse simulation engine and conventional optimization baselines"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []

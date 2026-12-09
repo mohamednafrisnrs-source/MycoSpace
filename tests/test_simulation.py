@@ -49,8 +49,7 @@ class TestAcceptance:
         inventory, events = acceptance_scenario()
         alerts = project(inventory, events).alerts
         assert [(a.level, a.event_id) for a in alerts] == [
-            (AlertLevel.WARNING, None),  # 90% already above the 85% threshold
-            (AlertLevel.OVERFLOW, "IN-001"),
+            (AlertLevel.OVERFLOW, "IN-001"),  # 90% is below default 95% threshold; jumps to 106%
         ]
 
     def test_forecast_does_not_touch_actual_inventory(self):
@@ -96,18 +95,18 @@ class TestWarnings:
     def test_warning_on_threshold_crossing(self, layout):
         inv = Inventory(layout, [InventoryRecord("BOX", "A", 50)])
         result = project(inv, [
-            inbound("E1", 0, "BOX", "A", 34),   # 84 -> normal
-            inbound("E2", 10, "BOX", "A", 1),   # 85 -> warning (>= threshold)
-            inbound("E3", 20, "BOX", "A", 1),   # 86 -> still warning, no new alert
+            inbound("E1", 0, "BOX", "A", 44),   # 94 -> normal
+            inbound("E2", 10, "BOX", "A", 1),   # 95 -> warning (>= threshold)
+            inbound("E3", 20, "BOX", "A", 1),   # 96 -> still warning, no new alert
         ])
         alerts = result.zones["A"].alerts
         assert [(a.level, a.event_id) for a in alerts] == [(AlertLevel.WARNING, "E2")]
 
     def test_rewarn_after_recovery(self, layout):
-        inv = Inventory(layout, [InventoryRecord("BOX", "A", 90)])
+        inv = Inventory(layout, [InventoryRecord("BOX", "A", 96)])
         result = project(inv, [
-            outbound("E1", 0, "BOX", "A", 20),  # 70 normal
-            inbound("E2", 10, "BOX", "A", 20),  # 90 warning again
+            outbound("E1", 0, "BOX", "A", 20),  # 76 normal
+            inbound("E2", 10, "BOX", "A", 20),  # 96 warning again
         ])
         assert [(a.level, a.event_id) for a in result.zones["A"].alerts] == [
             (AlertLevel.WARNING, None), (AlertLevel.WARNING, "E2"),
@@ -120,9 +119,10 @@ class TestWarnings:
         assert c.final_m3 == Decimal("40.0")
         assert [a.level for a in c.alerts] == [AlertLevel.WARNING]
 
-    def test_alert_ordering_across_zones(self, inventory):
-        result = project(inventory, [
-            inbound("E2", 10, "BOX", "A", 20), inbound("E1", 0, "MILK", "C", 450),
+    def test_alert_ordering_across_zones(self, layout):
+        inv = Inventory(layout, [InventoryRecord("BOX", "A", 96), InventoryRecord("MILK", "C", 100)])
+        result = project(inv, [
+            inbound("E2", 10, "BOX", "A", 14), inbound("E1", 0, "MILK", "C", 450),
         ])
         assert [(a.zone_id, a.event_id) for a in result.alerts] == [
             ("A", None), ("C", "E1"), ("A", "E2"),

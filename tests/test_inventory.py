@@ -31,7 +31,7 @@ class TestOccupancy:
         assert occ.occupied_m3 == Decimal("90")
         assert occ.free_m3 == Decimal("10")
         assert occ.utilization == Decimal("0.9000")
-        assert occ.is_warning and not occ.is_overflow
+        assert not occ.is_warning and not occ.is_overflow
         assert occ.overflow_m3 == 0
 
     def test_all_zones_reported_including_empty(self, layout):
@@ -47,6 +47,24 @@ class TestOccupancy:
         assert inv.occupancy("A").occupied_m3 == Decimal("16")
         assert inv.quantity("BOX", "A", "A-01") == 10
         assert inv.quantity("BOX", "A") == 1
+
+    def test_shelved_and_unshelved_no_double_counting(self, layout):
+        inv = Inventory(layout, [
+            InventoryRecord("BOX", "A", 10, shelf_id="A-01"),
+            InventoryRecord("BOX", "A", 7),
+            InventoryRecord("TOTE", "A", 4, shelf_id="A-01"),
+            InventoryRecord("TOTE", "A", 8),
+        ])
+        # BOX: (10 + 7) * 1.0 = 17.0; TOTE: (4 + 8) * 0.25 = 3.0 -> 20.0 total
+        assert inv.occupancy("A").occupied_m3 == Decimal("20.00")
+        assert occupancy_by_zone(layout, inv.quantities())["A"] == Decimal("20.00")
+        inv.apply_events([
+            inbound("S1", 0, "BOX", "A", 3, shelf="A-01"),
+            outbound("S2", 5, "BOX", "A", 2),
+        ])
+        # BOX: (13 + 5) * 1.0 = 18.0; TOTE: 3.0 -> 21.0 total
+        assert inv.occupancy("A").occupied_m3 == Decimal("21.00")
+        assert occupancy_by_zone(layout, inv.quantities())["A"] == Decimal("21.00")
 
 
 class TestOpeningRecords:

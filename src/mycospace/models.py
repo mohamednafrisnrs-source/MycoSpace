@@ -28,7 +28,7 @@ class EventType(str, Enum):
     OUTBOUND = "outbound"
 
 
-DEFAULT_WARNING_THRESHOLD = Decimal("0.85")
+DEFAULT_WARNING_THRESHOLD = Decimal("0.95")
 
 
 def _require_id(value: str, field_name: str) -> None:

@@ -1,7 +1,8 @@
-# MycoSpace — Phase 1: Warehouse Simulation Engine
+# MycoSpace — Warehouse Simulation Engine & Conventional Optimization Baselines
 
-A small, deterministic, dependency-free (runtime) Python 3.11+ engine for
-warehouse inventory, zone occupancy and capacity forecasting.
+A deterministic, dependency-free (runtime) Python 3.11+ simulation engine and
+conventional optimization baseline suite for warehouse inventory, zone occupancy,
+capacity forecasting, and overflow mitigation.
 
 ## Setup
 
@@ -14,34 +15,32 @@ python3 -m venv .venv
 ## Run
 
 ```bash
-.venv/bin/python -m pytest                                  # tests
-.venv/bin/python -m mycospace                               # acceptance scenario
-.venv/bin/python -m mycospace synthetic --seed 42 --events 30
+.venv/bin/python -m pytest                                        # run all tests
+.venv/bin/python -m mycospace                                     # Phase 1 acceptance scenario
+.venv/bin/python -m mycospace synthetic --seed 42 --events 30     # synthetic warehouse projection
+.venv/bin/python -m mycospace baselines --scenario both --seed 42 # Phase 2 baseline comparison
 ```
 
-## Design
+## Architecture
 
 | Module | Responsibility |
 | --- | --- |
-| `models.py` | Immutable, self-validating `Zone`, `SKU`, `InventoryRecord` (optional `shelf_id`), `Route`, `InventoryEvent` |
+| `models.py` | Immutable, self-validating `Zone` (default 95% warning/planning threshold), `SKU`, `InventoryRecord` (optional `shelf_id`), `Route`, `InventoryEvent` |
 | `layout.py` | `WarehouseLayout` catalog (zones/SKUs/routes), reference + storage-compatibility checks |
-| `occupancy.py` | Exact `Decimal` occupancy, utilization, free space |
+| `occupancy.py` | Exact `Decimal` occupancy summing shelved and unshelved stock without double counting |
 | `ledger.py` | Shared transition rules: dedupe, chronological order, compatibility, non-negative stock |
-| `inventory.py` | `Inventory` — **the single source of truth** for actual stock; atomic commits |
-| `simulation.py` | `project()` — forecasting on a snapshot copy; peak, warnings, overflow |
+| `inventory.py` | `Inventory` — **single source of truth** for actual stock; atomic commits |
+| `simulation.py` | `project()` — chronological forecasting on a snapshot copy; peak, warnings, overflow |
+| `planning.py` | `PlanningInput`, `DirectPutawayAction`, `RelocationAction`, `CandidatePlan`, `PlanningStrategy` protocol, and isolated `evaluate_plan()` KPI engine |
+| `strategies.py` | Phase 2 baselines: `StaticBaselineStrategy`, `GreedyStrategy`, `CostAwareStrategy`, `compare_strategies()` |
 | `synthetic.py` | Seeded six-zone warehouse (A–F) and valid event streams |
-| `scenarios.py` | Acceptance scenario |
-| `cli.py` | Demo CLI |
+| `scenarios.py` | Phase 1 acceptance scenario + Phase 2 `normal_baseline_scenario` and `inbound_surge_scenario` |
+| `cli.py` | Demo CLI (`acceptance`, `synthetic`, `baselines`) |
 
-Key rules:
+## Baseline Strategies (Phase 2)
 
-- **One source of truth.** Actual stock lives only in `Inventory` and changes only via `apply_event(s)`.
-- **Forecast ≠ actual.** `project()` replays events on a copy of an `InventorySnapshot`; it never writes to the ledger.
-- **Same rules everywhere.** Both paths use `ledger.py`, so duplicate/negative-stock/compatibility logic can't drift.
-- **Deterministic.** Events are ordered by `(timestamp, event_id)`; synthetic data uses a private seeded RNG and no wall clock.
-- **Peaks, not just finals.** Occupancy is tracked after every event; alerts fire whenever a zone escalates to WARNING (≥ threshold, default 85%) or OVERFLOW (> capacity).
-- **Exact arithmetic.** Volumes are `Decimal`; floats are rejected.
-- Actual commits reject over-capacity states (configurable via `enforce_capacity`); projections allow them so they can be reported.
-- `shelf_id` is part of the stock key but never assigned automatically (reserved for later phases).
+1. **`static` (`StaticBaselineStrategy`)**: Preserves all original stock and scheduled inbound zone assignments (`NO_MOVE` when feasible, `INFEASIBLE` when physical overflow occurs).
+2. **`greedy` (`GreedyStrategy`)**: Chronological Best-Fit / Largest-Free-Headroom rule. Prefers direct putaway first, then existing-stock relocation (largest unit volume first), selecting active compatible destinations ordered by `(-available_headroom_m3, route.distance_m, destination_zone_id, route.route_id)`.
+3. **`cost_aware` (`CostAwareStrategy`)**: Jointly compares direct putaway against relocating existing inventory on marginal cost per m³ relieved (`handling_weight + distance_weight * route.distance_m`), accounting for discrete unit-volume overshoot and outbound stock reservations, with deterministic lexical tie-breaking.
 
-Out of scope for Phase 1: AI, optimization, shelf placement, UI.
+All strategies implement the `PlanningStrategy` protocol, keeping the interface open for the Phase 3 fungal-inspired strategy.

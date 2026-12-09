@@ -1,4 +1,4 @@
-"""Command-line demonstration: ``python -m mycospace [acceptance|synthetic]``."""
+"""Command-line demonstration: ``python -m mycospace [acceptance|synthetic|baselines]``."""
 
 from __future__ import annotations
 
@@ -8,8 +8,10 @@ from collections.abc import Sequence
 
 from .inventory import Inventory
 from .models import InventoryEvent
-from .scenarios import acceptance_scenario
+from .planning import PlanEvaluation, PlanningInput
+from .scenarios import acceptance_scenario, inbound_surge_scenario, normal_baseline_scenario
 from .simulation import ProjectionResult, project
+from .strategies import compare_strategies
 from .synthetic import DEFAULT_SEED, build_synthetic_inventory, generate_synthetic_events
 
 
@@ -61,6 +63,38 @@ def _run(inventory: Inventory, events: list[InventoryEvent], show_events: bool) 
     return 0
 
 
+def _print_baseline_comparison(title: str, planning_input: PlanningInput, evaluations: Sequence[PlanEvaluation]) -> None:
+    print(f"== {title} (events={len(planning_input.events)}) ==")
+    header = (
+        f"  {'Strategy':<12} {'Status':<11} {'Actions':>7} {'DP/Rel':>7} "
+        f"{'Effort(m³)':>11} {'Dist(m)':>9} {'VolDist':>11} {'Overflow(m³)':>13} {'Violations':>10}"
+    )
+    print(header)
+    print("  " + "-" * (len(header) - 2))
+    for ev in evaluations:
+        k = ev.kpis
+        dp_rel = f"{k.direct_putaway_count}/{k.relocation_count}"
+        print(
+            f"  {ev.plan.strategy_name:<12} {ev.plan.status.value:<11} {k.action_count:>7} {dp_rel:>7} "
+            f"{k.handling_effort_m3:>11.2f} {k.total_travel_distance_m:>9.1f} "
+            f"{k.volume_distance_m4:>11.1f} {k.unresolved_overflow_m3:>13.2f} "
+            f"{k.constraint_violation_count:>10}"
+        )
+
+
+def _run_baselines(scenario_choice: str, seed: int) -> int:
+    runs: list[tuple[str, PlanningInput]] = []
+    if scenario_choice in ("normal", "both"):
+        runs.append((f"Normal scenario (seed={seed})", normal_baseline_scenario(seed)))
+    if scenario_choice in ("surge", "both"):
+        runs.append((f"Inbound-surge scenario (seed={seed})", inbound_surge_scenario(seed)))
+
+    for label, p_input in runs:
+        evals = compare_strategies(p_input)
+        _print_baseline_comparison(label, p_input, evals)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mycospace", description=__doc__)
     sub = parser.add_subparsers(dest="command")
@@ -69,6 +103,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     syn.add_argument("--seed", type=int, default=DEFAULT_SEED)
     syn.add_argument("--events", type=int, default=30)
     syn.add_argument("--quiet", action="store_true", help="Do not list individual events")
+
+    bas = sub.add_parser("baselines", help="Compare Phase 2 conventional optimization baselines")
+    bas.add_argument(
+        "--scenario",
+        choices=("normal", "surge", "both"),
+        default="both",
+        help="Benchmark scenario to evaluate (default: both)",
+    )
+    bas.add_argument("--seed", type=int, default=DEFAULT_SEED)
+
     args = parser.parse_args(argv)
 
     if args.command == "synthetic":
@@ -76,6 +120,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         events = generate_synthetic_events(inventory, args.events, args.seed)
         print(f"Synthetic warehouse, seed={args.seed}, events={args.events}")
         return _run(inventory, events, show_events=not args.quiet)
+
+    if args.command == "baselines":
+        return _run_baselines(args.scenario, args.seed)
 
     inventory, events = acceptance_scenario()
     print("Phase 1 acceptance scenario")
