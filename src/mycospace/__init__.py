@@ -83,6 +83,26 @@ from .strategies import (
     compare_strategies,
     default_baseline_strategies,
 )
+from .ui_adapter import (
+    ARM_KEYS,
+    ARM_LABELS,
+    EXPERIMENT_MODES,
+    ActionDetailRow,
+    ArmComparisonRow,
+    ConductanceHistoryPoint,
+    DashboardRunBundle,
+    ExperimentRequest,
+    RouteSnapshotRow,
+    ZoneOverviewRow,
+    available_route_choices,
+    build_zone_overview,
+    execute_dashboard_experiment,
+    extract_comparison_rows,
+    extract_conductance_history,
+    extract_decision_details,
+    extract_episode_routes,
+    get_arm_episode,
+)
 
 __all__ = [
     "ActionRewardRecord",
@@ -165,4 +185,4 @@ __all__ = [
     "update_conductance_value",
     "zone_occupancy",
 ]
-__version__ = "0.3.0"
+__version__ = "0.4.0"

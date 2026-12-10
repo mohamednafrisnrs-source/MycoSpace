@@ -4,14 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mycospace"
-version = "0.2.0"
-description = "MycoSpace Phase 2: deterministic warehouse simulation engine and conventional optimization baselines"
+version = "0.4.0"
+description = "MycoSpace: deterministic warehouse simulation, adaptive fungal network, and Streamlit prototype"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+ui = ["streamlit>=1.38,<2", "pandas>=2.1,<4", "altair>=5,<7"]
+dev = ["pytest>=8", "streamlit>=1.38,<2", "pandas>=2.1,<4", "altair>=5,<7"]
 
 [project.scripts]
 mycospace = "mycospace.cli:main"
