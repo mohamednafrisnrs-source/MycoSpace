@@ -6,7 +6,7 @@ and operate strictly on isolated copies of :class:`~mycospace.planning.PlanningI
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -423,24 +423,30 @@ class GreedyStrategy:
         )
 
 
+RouteDistanceResolver = Callable[[PlanningInput, Route], Decimal]
+
+
 @dataclass(frozen=True)
 class _CostOption:
     kind: str  # "dp" or "rel"
     marginal_cost_per_m3: Decimal
-    distance_m: Decimal
+    effective_distance_m: Decimal
+    physical_distance_m: Decimal
     route: Route
     sku_id: str
     unit_volume_m3: Decimal
     max_units: int
     source_shelf_id: str | None = None
 
-    def sort_key(self) -> tuple[Decimal, Decimal, int, str, str, str, str]:
-        # Lowest marginal cost per m³ relieved -> shortest route -> direct putaway before relocation
+    def sort_key(self) -> tuple[Decimal, Decimal, Decimal, int, str, str, str, str]:
+        # Lowest marginal cost per m³ relieved -> shortest effective distance
+        # -> shortest physical distance -> direct putaway before relocation
         # -> lexical destination_zone_id -> sku_id -> shelf_id -> route_id
         kind_rank = 0 if self.kind == "dp" else 1
         return (
             self.marginal_cost_per_m3,
-            self.distance_m,
+            self.effective_distance_m,
+            self.physical_distance_m,
             kind_rank,
             self.route.destination_zone_id,
             self.sku_id,
@@ -484,6 +490,21 @@ class CostAwareStrategy:
         return "cost_aware"
 
     def build_plan(self, planning_input: PlanningInput) -> CandidatePlan:
+        return self._run_cost_optimizer(
+            planning_input=planning_input,
+            strategy_name=self.name,
+            action_prefix="OPT",
+            route_distance_fn=None,
+        )
+
+    def _run_cost_optimizer(
+        self,
+        *,
+        planning_input: PlanningInput,
+        strategy_name: str,
+        action_prefix: str,
+        route_distance_fn: RouteDistanceResolver | None = None,
+    ) -> CandidatePlan:
         layout = planning_input.layout
         quantities: dict[StockKey, int] = dict(planning_input.snapshot.quantities)
         volumes: dict[str, Decimal] = planning_input.snapshot.zone_volumes()
@@ -559,6 +580,7 @@ class CostAwareStrategy:
                         future_peaks=future_peaks,
                         redirectable_left=min(redirectable_left, remaining_inbound_qty),
                         use_ceiling=use_ceiling,
+                        route_distance_fn=route_distance_fn,
                     )
                     if not options:
                         break
@@ -621,7 +643,7 @@ class CostAwareStrategy:
             dest_id, route_id, orig_ev = dp_meta[dp_key]
             direct_putaways.append(
                 DirectPutawayAction(
-                    action_id=f"OPT-DP-{dp_seq:04d}",
+                    action_id=f"{action_prefix}-DP-{dp_seq:04d}",
                     event_id=orig_ev.event_id,
                     sku_id=orig_ev.sku_id,
                     original_zone_id=orig_ev.zone_id,
@@ -638,7 +660,7 @@ class CostAwareStrategy:
             trig_ev, src_zid = rel_meta[r_key]
             relocations.append(
                 RelocationAction(
-                    action_id=f"OPT-REL-{rel_seq:04d}",
+                    action_id=f"{action_prefix}-REL-{rel_seq:04d}",
                     timestamp=trig_ev.timestamp,
                     sku_id=sku_id,
                     source_zone_id=src_zid,
@@ -657,7 +679,7 @@ class CostAwareStrategy:
             status = PlanStatus.FEASIBLE
 
         return CandidatePlan(
-            strategy_name=self.name,
+            strategy_name=strategy_name,
             status=status,
             direct_putaways=tuple(direct_putaways),
             relocations=tuple(relocations),
@@ -676,6 +698,7 @@ class CostAwareStrategy:
         future_peaks: dict[str, Decimal],
         redirectable_left: int,
         use_ceiling: bool,
+        route_distance_fn: RouteDistanceResolver | None = None,
     ) -> list[_CostOption]:
         layout = planning_input.layout
         in_sku = layout.sku(event.sku_id)
@@ -683,18 +706,28 @@ class CostAwareStrategy:
         if not active_routes:
             return []
 
-        # Shortest active route per destination zone
-        best_route_by_dest: dict[str, Route] = {}
-        for r in active_routes:
-            if r.destination_zone_id not in best_route_by_dest:
-                best_route_by_dest[r.destination_zone_id] = r
+        def _eff_dist(route: Route) -> Decimal:
+            if route_distance_fn is None:
+                return route.distance_m
+            return route_distance_fn(planning_input, route)
+
+        # Lowest-effective-distance active route per destination zone
+        # Tie-breakers: (effective_distance_m, physical_distance_m, destination_zone_id, route_id)
+        ranked_routes = sorted(
+            ((_eff_dist(r), r.distance_m, r.destination_zone_id, r.route_id, r) for r in active_routes),
+            key=lambda item: item[:4],
+        )
+        best_route_by_dest: dict[str, tuple[Route, Decimal]] = {}
+        for eff_d, _, dest_id, _, r in ranked_routes:
+            if dest_id not in best_route_by_dest:
+                best_route_by_dest[dest_id] = (r, eff_d)
 
         options: list[_CostOption] = []
 
         # 1. Direct putaway options for the arriving shipment
         if redirectable_left > 0:
             for dest_id in sorted(best_route_by_dest):
-                route = best_route_by_dest[dest_id]
+                route, eff_d = best_route_by_dest[dest_id]
                 dest_zone = layout.zone(dest_id)
                 if not is_storage_compatible(in_sku, dest_zone):
                     continue
@@ -710,13 +743,14 @@ class CostAwareStrategy:
                 if max_u > 0:
                     mcost = (
                         planning_input.putaway_handling_weight
-                        + self.distance_weight * route.distance_m
+                        + self.distance_weight * eff_d
                     )
                     options.append(
                         _CostOption(
                             kind="dp",
                             marginal_cost_per_m3=mcost,
-                            distance_m=route.distance_m,
+                            effective_distance_m=eff_d,
+                            physical_distance_m=route.distance_m,
                             route=route,
                             sku_id=in_sku.sku_id,
                             unit_volume_m3=in_sku.unit_volume_m3,
@@ -735,7 +769,7 @@ class CostAwareStrategy:
                 continue
             rel_sku = layout.sku(skey.sku_id)
             for dest_id in sorted(best_route_by_dest):
-                route = best_route_by_dest[dest_id]
+                route, eff_d = best_route_by_dest[dest_id]
                 dest_zone = layout.zone(dest_id)
                 if not is_storage_compatible(rel_sku, dest_zone):
                     continue
@@ -751,13 +785,14 @@ class CostAwareStrategy:
                 if max_u > 0:
                     mcost = (
                         planning_input.relocation_handling_weight
-                        + self.distance_weight * route.distance_m
+                        + self.distance_weight * eff_d
                     )
                     options.append(
                         _CostOption(
                             kind="rel",
                             marginal_cost_per_m3=mcost,
-                            distance_m=route.distance_m,
+                            effective_distance_m=eff_d,
+                            physical_distance_m=route.distance_m,
                             route=route,
                             sku_id=rel_sku.sku_id,
                             unit_volume_m3=rel_sku.unit_volume_m3,
@@ -772,7 +807,7 @@ class CostAwareStrategy:
     @staticmethod
     def _score_option(
         opt: _CostOption, need_m3: Decimal
-    ) -> tuple[Decimal, Decimal, int, str, str, str, str]:
+    ) -> tuple[Decimal, Decimal, Decimal, int, str, str, str, str]:
         """Effective cost per m³ of actual required relief (penalizing lumpy unit-rounding overshoot),
         followed by deterministic tie-breakers.
         """
@@ -781,7 +816,7 @@ class CostAwareStrategy:
         relieved = min(need_m3, moved_vol)
         effective_rate = (moved_vol * opt.marginal_cost_per_m3) / relieved
         base = opt.sort_key()
-        return (effective_rate, base[1], base[2], base[3], base[4], base[5], base[6])
+        return (effective_rate, base[1], base[2], base[3], base[4], base[5], base[6], base[7])
 
 
 def default_baseline_strategies() -> tuple[PlanningStrategy, ...]:

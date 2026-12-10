@@ -7,7 +7,8 @@ from decimal import Decimal
 
 from .inventory import Inventory
 from .layout import WarehouseLayout, is_storage_compatible
-from .models import SKU, EventType, InventoryEvent, InventoryRecord, StorageClass, Zone
+from .learning import EpisodeScenarioSpec, EpisodeWindow
+from .models import SKU, EventType, InventoryEvent, InventoryRecord, Route, StorageClass, Zone
 from .planning import PlanningInput
 from .synthetic import DEFAULT_SEED, DEFAULT_START, build_synthetic_inventory, generate_synthetic_events
 
@@ -119,3 +120,139 @@ def inbound_surge_scenario(seed: int = DEFAULT_SEED) -> PlanningInput:
     for e in events:
         assert is_storage_compatible(layout.sku(e.sku_id), layout.zone(e.zone_id))
     return PlanningInput.from_inventory(inventory, events)
+
+
+LEARNING_DEFAULT_SEED = 11
+
+
+def adaptive_learning_48h_scenario(seed: int = LEARNING_DEFAULT_SEED) -> tuple[PlanningInput, EpisodeWindow]:
+    """Phase 3 deterministic 48-hour multi-wave scenario demonstrating adaptive conductance learning.
+
+    Built on the seeded six-zone synthetic warehouse (default ``seed=11``, where
+    ``R-AF = 43 m`` and ``R-AB = 44 m``):
+    1. Early morning staging fills Zone B and Cross-dock Zone F right up to their 95%
+       operational planning ceilings.
+    2. At Hour 4, an inbound wave pushes Zone A above 100% physical capacity. At uniform
+       conductance ``C = 1.0``, myopic distance minimization (`CostAwareStrategy`, no-learning
+       control, and Episode 1 of learning MycoSpace) diverts the spillover along the slightly
+       shorter ``R-AF`` (43 m) into Cross-dock Zone F—where stock lingers above the 95%
+       threshold for the remaining 44 hours.
+    3. At Hour 6, scheduled outbound dispatch drains Bulk Floor Zone B well below its 95%
+       ceiling, and a second afternoon surge at Hour 12 routes cleanly along ``R-AB`` (44 m)
+       with high counterfactual pressure relief.
+    4. Counterfactual evaluation assigns negligible/negative reward to ``R-AF`` and strong
+       positive reward to ``R-AB``. From Episode 2 onward, persistent conductance on ``R-AB``
+       reduces its effective distance below ``R-AF``, cutting 48-hour warehouse pressure by
+       ~72% (from 1,939.20 to 543.12 m³-hours) while `CostAwareStrategy` and the no-learning
+       MycoSpace control remain stuck at 1,939.20 m³-hours.
+    """
+    base_inv = build_synthetic_inventory(seed)
+    base_layout = base_inv.layout
+    t0 = DEFAULT_START
+    window = EpisodeWindow.for_hours(t0, Decimal("48"))
+
+    amb_skus = sorted(
+        (s for s in base_layout.skus.values() if s.storage_class is StorageClass.AMBIENT),
+        key=lambda s: s.sku_id,
+    )
+    bulk_skus = sorted(
+        (s for s in base_layout.skus.values() if s.storage_class is StorageClass.BULK),
+        key=lambda s: s.sku_id,
+    )
+    amb_1 = amb_skus[0]
+    bulk_last = bulk_skus[-1]
+
+    b_headroom = max(Decimal("1"), base_layout.zone("B").warning_level_m3 - base_inv.occupancy("B").occupied_m3)
+    f_headroom = max(Decimal("1"), base_layout.zone("F").warning_level_m3 - base_inv.occupancy("F").occupied_m3)
+    a_phys_room = max(Decimal("1"), base_layout.zone("A").capacity_m3 - base_inv.occupancy("A").occupied_m3)
+
+    q_b_stage = max(1, int(b_headroom / bulk_last.unit_volume_m3))
+    q_f_stage = max(1, int(f_headroom / bulk_last.unit_volume_m3))
+    q_a_surge1 = max(1, int((a_phys_room + Decimal("33.5")) / amb_1.unit_volume_m3))
+    q_b_dispatch = max(1, min(q_b_stage, int(Decimal("312") / bulk_last.unit_volume_m3)))
+    q_a_surge2 = max(1, int(Decimal("48") / amb_1.unit_volume_m3))
+
+    events: list[InventoryEvent] = [
+        InventoryEvent("EP-001", t0 + timedelta(hours=1), EventType.INBOUND, bulk_last.sku_id, "B", q_b_stage),
+        InventoryEvent("EP-002", t0 + timedelta(hours=2), EventType.INBOUND, bulk_last.sku_id, "F", q_f_stage),
+        InventoryEvent("EP-003", t0 + timedelta(hours=4), EventType.INBOUND, amb_1.sku_id, "A", q_a_surge1),
+        InventoryEvent("EP-004", t0 + timedelta(hours=6), EventType.OUTBOUND, bulk_last.sku_id, "B", q_b_dispatch),
+        InventoryEvent("EP-005", t0 + timedelta(hours=12), EventType.INBOUND, amb_1.sku_id, "A", q_a_surge2),
+    ]
+    for e in events:
+        assert is_storage_compatible(base_layout.sku(e.sku_id), base_layout.zone(e.zone_id))
+    return PlanningInput.from_inventory(base_inv, events), window
+
+
+def changing_conditions_5ep_scenarios(
+    seed: int = LEARNING_DEFAULT_SEED,
+) -> tuple[EpisodeScenarioSpec, ...]:
+    """Phase 3 five-episode changing-warehouse-conditions benchmark sequence (48h per episode).
+
+    Uses actual represented synthetic warehouse route IDs (`R-AF`, `R-AB`, `R-FB`, `R-FA`)
+    with zero invented routes:
+    1. ``ep1_normal_demand``: Balanced 48-hour normal demand (20 events, all zones <= 95% ceiling).
+    2. ``ep2_zone_a_surge``: Zone A inbound surge across the 48-hour window (with early staging on
+       Zones B and F and scheduled outbound drain on Zone B, reinforcing `R-AB` over `R-AF`).
+    3. ``ep3_zone_f_surge``: Cross-dock Zone F inbound surge pushing Zone F past 100% physical
+       capacity and routing overflow across represented route `R-FB`.
+    4. ``ep4_route_r_ab_blocked``: Zone A inbound surge while high-conductance route `R-AB` is
+       blocked (`blocked_route_ids={"R-AB"}`), forcing traffic onto unblocked `R-AF` despite
+       `R-AB` holding higher learned conductance.
+    5. ``ep5_route_r_ab_restored``: Zone A surge condition with `R-AB` restored (unblocked),
+       verifying that preserved conductance on `R-AB` immediately re-selects `R-AB` in the
+       learning arm (cutting warehouse pressure vs. `CostAwareStrategy` and no-learning control).
+    """
+    t0 = DEFAULT_START
+    window = EpisodeWindow.for_hours(t0, Decimal("48"))
+
+    # Episode 1: Normal warehouse demand (20 balanced events within 48h window)
+    inv_ep1 = build_synthetic_inventory(seed)
+    ev_ep1 = generate_synthetic_events(inv_ep1, count=20, seed=seed, start=t0, inbound_bias=0.50)
+    pi_ep1 = PlanningInput.from_inventory(inv_ep1, ev_ep1)
+
+    # Episode 2: Zone A inbound surge (48h multi-wave Zone A surge on fresh starting inventory)
+    pi_ep2, _ = adaptive_learning_48h_scenario(seed)
+
+    # Episode 3: Zone F inbound surge (heavy ambient + bulk arrivals concentrated on Cross-dock Zone F)
+    inv_ep3 = build_synthetic_inventory(seed)
+    lay = inv_ep3.layout
+    amb_skus = sorted(
+        (s for s in lay.skus.values() if s.storage_class is StorageClass.AMBIENT),
+        key=lambda s: s.sku_id,
+    )
+    bulk_skus = sorted(
+        (s for s in lay.skus.values() if s.storage_class is StorageClass.BULK),
+        key=lambda s: s.sku_id,
+    )
+    amb_1 = amb_skus[0]
+    bulk_1 = bulk_skus[0]
+    f_to_over_cap = (lay.zone("F").capacity_m3 - inv_ep3.occupancy("F").occupied_m3) + Decimal("140")
+    q_f_amb = max(1, int((f_to_over_cap * Decimal("0.55")) / amb_1.unit_volume_m3))
+    q_f_bulk = max(1, int((f_to_over_cap * Decimal("0.45")) / bulk_1.unit_volume_m3))
+    q_f_out = max(1, min(inv_ep3.quantity(amb_1.sku_id, "F"), int(Decimal("60") / amb_1.unit_volume_m3)))
+    ev_ep3 = [
+        InventoryEvent("F-SRG-001", t0 + timedelta(hours=3), EventType.INBOUND, amb_1.sku_id, "F", q_f_amb),
+        InventoryEvent("F-SRG-002", t0 + timedelta(hours=9), EventType.INBOUND, bulk_1.sku_id, "F", q_f_bulk),
+        InventoryEvent("F-SRG-003", t0 + timedelta(hours=26), EventType.OUTBOUND, amb_1.sku_id, "F", q_f_out),
+    ]
+    pi_ep3 = PlanningInput.from_inventory(inv_ep3, ev_ep3)
+
+    # Episode 4: Represented route R-AB becomes blocked during a Zone A surge wave
+    # (uses fresh starting inventory and the first 4 events of the Zone A surge so unblocked R-AF can
+    # feasibly absorb the spillover within Zone F's physical capacity while R-AB is blocked).
+    inv_ep4 = build_synthetic_inventory(seed)
+    ev_ep4 = list(pi_ep2.events[:-1])
+    pi_ep4 = PlanningInput.from_inventory(inv_ep4, ev_ep4, blocked_route_ids=["R-AB"])
+
+    # Episode 5: Route R-AB becomes available again on a fresh starting inventory under the Zone A surge
+    inv_ep5 = build_synthetic_inventory(seed)
+    pi_ep5 = PlanningInput.from_inventory(inv_ep5, pi_ep2.events)
+
+    return (
+        EpisodeScenarioSpec("ep1_normal_demand", pi_ep1, window),
+        EpisodeScenarioSpec("ep2_zone_a_surge", pi_ep2, window),
+        EpisodeScenarioSpec("ep3_zone_f_surge", pi_ep3, window),
+        EpisodeScenarioSpec("ep4_route_r_ab_blocked", pi_ep4, window),
+        EpisodeScenarioSpec("ep5_route_r_ab_restored", pi_ep5, window),
+    )

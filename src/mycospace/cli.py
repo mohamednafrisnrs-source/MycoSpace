@@ -1,15 +1,30 @@
-"""Command-line demonstration: ``python -m mycospace [acceptance|synthetic|baselines]``."""
+"""Command-line demonstration: ``python -m mycospace [acceptance|synthetic|baselines|experiment]``."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 from collections.abc import Sequence
+from decimal import Decimal
 
 from .inventory import Inventory
+from .learning import (
+    LearningExperimentResult,
+    RewardConfig,
+    run_learning_experiment,
+    run_scenario_sequence_experiment,
+)
 from .models import InventoryEvent
+from .network import ConductanceConfig
 from .planning import PlanEvaluation, PlanningInput
-from .scenarios import acceptance_scenario, inbound_surge_scenario, normal_baseline_scenario
+from .scenarios import (
+    LEARNING_DEFAULT_SEED,
+    acceptance_scenario,
+    adaptive_learning_48h_scenario,
+    changing_conditions_5ep_scenarios,
+    inbound_surge_scenario,
+    normal_baseline_scenario,
+)
 from .simulation import ProjectionResult, project
 from .strategies import compare_strategies
 from .synthetic import DEFAULT_SEED, build_synthetic_inventory, generate_synthetic_events
@@ -95,6 +110,102 @@ def _run_baselines(scenario_choice: str, seed: int) -> int:
     return 0
 
 
+def _print_experiment(result: LearningExperimentResult, seed: int, mode: str = "stationary") -> None:
+    print(
+        f"== MycoSpace 48h Controlled Learning Experiment "
+        f"(mode={mode}, seed={seed}, episodes={result.num_episodes}, window={result.window.duration_hours:.1f}h, "
+        f"VD_ref={result.reward_config.vd_reference_m4}) =="
+    )
+    header = (
+        f"  {'Ep':>2}  {'Scenario':<23} {'Arm':<15} {'Status':<10} {'Act':>3} "
+        f"{'Vol(m³)':>8} {'Effort':>8} {'PhysDist':>8} {'PhysVD':>9} "
+        f"{'Pressure(m³·h)':>14} {'Ovf':>6} {'Viol':>4} {'Time(ms)':>8}"
+    )
+    print(header)
+    print("  " + "-" * (len(header) - 2))
+    for i in range(result.num_episodes):
+        arms = (
+            ("mycospace_learn", result.learning_episodes[i]),
+            ("mycospace_ctrl", result.no_learning_episodes[i]),
+            ("cost_aware", result.cost_aware_episodes[i]),
+        )
+        for arm_label, ep_res in arms:
+            k = ep_res.evaluation.kpis
+            p_str = (
+                f"{ep_res.pressure.total_pressure_m3_hours:.2f}"
+                if ep_res.pressure is not None
+                else "n/a"
+            )
+            scen_label = (ep_res.scenario_name or f"episode_{ep_res.episode_number}")[:23]
+            print(
+                f"  {ep_res.episode_number:>2}  {scen_label:<23} {arm_label:<15} "
+                f"{ep_res.evaluation.plan.status.value:<10} {k.action_count:>3} "
+                f"{ep_res.total_moved_volume_m3:>8.2f} {k.handling_effort_m3:>8.2f} "
+                f"{k.total_travel_distance_m:>8.1f} {k.volume_distance_m4:>9.1f} {p_str:>14} "
+                f"{k.unresolved_overflow_m3:>6.2f} {k.constraint_violation_count:>4} "
+                f"{ep_res.runtime_ms:>8.3f}"
+            )
+    print("== Per-episode conductance trajectory (learning arm, active routes) ==")
+    c0 = result.conductance_config.initial_conductance
+    tracked_routes = sorted(
+        {
+            rid
+            for ep in result.learning_episodes
+            for snap in (ep.conductance_before, ep.conductance_after)
+            if snap is not None
+            for rid, val in snap.conductances.items()
+            if val != c0
+        }
+    )
+    if not tracked_routes:
+        print(f"  all routes remained at C0={c0}")
+    else:
+        for ep in result.learning_episodes:
+            assert ep.conductance_before is not None and ep.conductance_after is not None
+            pairs = ", ".join(
+                f"{rid}: {ep.conductance_before.conductance(rid):.4f}->{ep.conductance_after.conductance(rid):.4f}"
+                for rid in tracked_routes
+            )
+            print(f"  Ep {ep.episode_number:>2} ({ep.scenario_name}): {pairs}")
+    print("== Final learned route conductances (non-baseline) ==")
+    changed = [
+        (rid, c)
+        for rid, c in result.final_network_snapshot.conductances.items()
+        if c != c0
+    ]
+    if not changed:
+        print(f"  all routes remained at C0={c0}")
+    else:
+        for rid, c in changed:
+            phys = result.final_network_snapshot.physical_distance(rid)
+            eff = result.final_network_snapshot.effective_distance(rid)
+            print(f"  {rid:<8} C={c:.4f} (physical={phys} m, effective={eff:.2f} m)")
+
+
+def _run_experiment(episodes: int, seed: int, vd_reference: str, mode: str) -> int:
+    reward_cfg = RewardConfig(vd_reference_m4=Decimal(vd_reference))
+    if mode == "changing":
+        specs = changing_conditions_5ep_scenarios(seed)
+        result = run_scenario_sequence_experiment(
+            specs,
+            conductance_config=ConductanceConfig(),
+            reward_config=reward_cfg,
+        )
+        _print_experiment(result, seed, mode="changing")
+        return 0
+
+    p_input, window = adaptive_learning_48h_scenario(seed)
+    result = run_learning_experiment(
+        p_input,
+        num_episodes=episodes,
+        window=window,
+        conductance_config=ConductanceConfig(),
+        reward_config=reward_cfg,
+    )
+    _print_experiment(result, seed, mode="stationary")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mycospace", description=__doc__)
     sub = parser.add_subparsers(dest="command")
@@ -113,6 +224,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     bas.add_argument("--seed", type=int, default=DEFAULT_SEED)
 
+    exp = sub.add_parser(
+        "experiment",
+        help="Run Phase 3 multi-episode 48h adaptive learning experiment vs controls",
+    )
+    exp.add_argument(
+        "--mode",
+        choices=("stationary", "changing"),
+        default="stationary",
+        help="Experiment regime: 'stationary' repeats one 48h surge; 'changing' runs the 5-episode changing-conditions sequence",
+    )
+    exp.add_argument("--episodes", type=int, default=5, help="Number of 48h episodes for stationary mode (default: 5)")
+    exp.add_argument("--seed", type=int, default=LEARNING_DEFAULT_SEED)
+    exp.add_argument(
+        "--vd-reference",
+        type=str,
+        default="25000",
+        help="Positive physical volume-distance reference scale VD_reference in m³·m (default: 25000)",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "synthetic":
@@ -123,6 +253,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "baselines":
         return _run_baselines(args.scenario, args.seed)
+
+    if args.command == "experiment":
+        return _run_experiment(args.episodes, args.seed, args.vd_reference, args.mode)
 
     inventory, events = acceptance_scenario()
     print("Phase 1 acceptance scenario")

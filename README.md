@@ -19,6 +19,7 @@ python3 -m venv .venv
 .venv/bin/python -m mycospace                                     # Phase 1 acceptance scenario
 .venv/bin/python -m mycospace synthetic --seed 42 --events 30     # synthetic warehouse projection
 .venv/bin/python -m mycospace baselines --scenario both --seed 42 # Phase 2 baseline comparison
+.venv/bin/python -m mycospace experiment --episodes 5             # Phase 3 48h adaptive learning experiment
 ```
 
 ## Architecture
@@ -33,9 +34,12 @@ python3 -m venv .venv
 | `simulation.py` | `project()` — chronological forecasting on a snapshot copy; peak, warnings, overflow |
 | `planning.py` | `PlanningInput`, `DirectPutawayAction`, `RelocationAction`, `CandidatePlan`, `PlanningStrategy` protocol, and isolated `evaluate_plan()` KPI engine |
 | `strategies.py` | Phase 2 baselines: `StaticBaselineStrategy`, `GreedyStrategy`, `CostAwareStrategy`, `compare_strategies()` |
+| `network.py` | Phase 3 Task 1: `AdaptiveNetwork`, `ConductanceConfig`, immutable `ConductanceSnapshot`, volume-weighted aggregation, relaxation+reinforcement update |
+| `mycelium.py` | Phase 3 Task 2: `MycoSpaceAdaptiveStrategy` routing via effective distance (`physical_distance / conductance`) |
+| `learning.py` | Phase 3 Task 3: 48-hour episode runner, piecewise-constant pressure integral (`m³-hours`), counterfactual action rewards, controlled multi-episode learning experiment |
 | `synthetic.py` | Seeded six-zone warehouse (A–F) and valid event streams |
-| `scenarios.py` | Phase 1 acceptance scenario + Phase 2 `normal_baseline_scenario` and `inbound_surge_scenario` |
-| `cli.py` | Demo CLI (`acceptance`, `synthetic`, `baselines`) |
+| `scenarios.py` | Phase 1 acceptance + Phase 2 `normal`/`inbound_surge` + Phase 3 `adaptive_learning_48h_scenario` |
+| `cli.py` | Demo CLI (`acceptance`, `synthetic`, `baselines`, `experiment`) |
 
 ## Baseline Strategies (Phase 2)
 
