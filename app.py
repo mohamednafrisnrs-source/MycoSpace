@@ -45,78 +45,570 @@ from mycospace.ui_adapter import (
 
 st.set_page_config(
     page_title="MycoSpace — Adaptive Warehouse Intelligence",
-    page_icon="🍄",
+    page_icon="🌿",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# Dark-mode Zinc + Emerald professional styling
+# MycoSpace Botanical Minimal styling (Stitch design system: warm cream + deep forest green)
 st.markdown(
     """
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Commissioner:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500;600&display=swap');
+
+    :root {
+        --myco-primary: #003629;
+        --myco-primary-container: #1B4D3E;
+        --myco-on-primary-container: #8ABDA9;
+        --myco-secondary: #50625B;
+        --myco-secondary-container: #D0E4DA;
+        --myco-on-secondary-container: #22342D;
+        --myco-surface: #FCF9F1;
+        --myco-surface-lowest: #FFFFFF;
+        --myco-surface-low: #F6F3EB;
+        --myco-surface-mid: #F1EEE6;
+        --myco-surface-high: #EBE8E0;
+        --myco-on-surface: #1C1C17;
+        --myco-on-surface-variant: #404945;
+        --myco-outline: #707974;
+        --myco-outline-variant: #C0C9C3;
+        --myco-warning: #8C5A00;
+        --myco-warning-container: #FEF3C7;
+        --myco-error: #BA1A1A;
+        --myco-error-container: #FFDAD6;
+        --myco-on-error-container: #93000A;
+    }
 
     html, body, [class*="css"] {
-        font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        font-family: 'Commissioner', -apple-system, BlinkMacSystemFont, sans-serif;
+        color: var(--myco-on-surface);
+        background-color: var(--myco-surface);
     }
-    code, pre, [data-testid="stMetricValue"] {
-        font-family: 'JetBrains Mono', monospace;
+
+    h1, h2, h3, h4, .myco-headline {
+        font-family: 'Archivo', -apple-system, BlinkMacSystemFont, sans-serif;
+        color: var(--myco-on-surface);
+        letter-spacing: -0.02em;
+    }
+
+    code, pre, [data-testid="stMetricValue"], .myco-mono {
+        font-family: 'Spline Sans Mono', monospace !important;
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* Main workspace canvas */
+    [data-testid="stAppViewContainer"] {
+        background-color: var(--myco-surface);
+    }
+    [data-testid="stHeader"] {
+        background: transparent !important;
+        border-bottom: none !important;
+        pointer-events: none;
+    }
+    [data-testid="stToolbar"],
+    [data-testid="stDecoration"],
+    [data-testid="stSidebarHeader"],
+    [data-testid="stSidebarCollapseButton"],
+    [data-testid="stExpandSidebarButton"],
+    [data-testid="collapsedControl"] {
+        display: none !important;
     }
     .block-container {
         padding-top: 1.5rem;
-        padding-bottom: 2.5rem;
-        max-width: 1440px;
+        padding-bottom: 3rem;
+        max-width: 1200px;
     }
+
+    /* Permanent Sidebar on surface-container-low (Stitch 300px Botanical Minimal) */
+    [data-testid="stSidebar"] {
+        background-color: var(--myco-surface-low);
+        border-right: 1px solid var(--myco-outline-variant);
+        min-width: 300px !important;
+        max-width: 300px !important;
+        width: 300px !important;
+        transform: none !important;
+        visibility: visible !important;
+    }
+    [data-testid="stSidebarUserContent"] {
+        padding: 1.25rem 1.25rem 1.35rem 1.25rem;
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+    }
+    [data-testid="stSidebarUserContent"] > div:first-child,
+    [data-testid="stSidebarUserContent"] > div:first-child > [data-testid="stVerticalBlock"] {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem !important;
+    }
+    [data-testid="stSidebarUserContent"] > div:first-child > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"]:last-child,
+    [data-testid="stSidebarUserContent"] > div:first-child > [data-testid="stVerticalBlock"] > div:last-child {
+        margin-top: auto !important;
+        padding-top: 1.25rem;
+    }
+    [data-testid="stSidebar"] h3 {
+        font-family: 'Archivo', sans-serif;
+        font-size: 1rem;
+        font-weight: 600;
+        color: var(--myco-on-surface);
+        letter-spacing: -0.01em;
+        margin-top: 0;
+        margin-bottom: 0.45rem;
+    }
+    [data-testid="stSidebar"] label p {
+        font-family: 'Commissioner', sans-serif !important;
+        font-size: 0.76rem !important;
+        font-weight: 500 !important;
+        color: var(--myco-on-surface) !important;
+    }
+
+    /* Inputs, Steppers & Selectboxes */
+    [data-testid="stSidebar"] input,
+    [data-testid="stSidebar"] [data-baseweb="select"] > div,
+    [data-testid="stSidebar"] [data-baseweb="input"] > div,
+    .stSelectbox [data-baseweb="select"] > div {
+        background-color: var(--myco-surface-lowest) !important;
+        border-color: var(--myco-outline-variant) !important;
+        border-radius: 8px !important;
+        color: var(--myco-on-surface) !important;
+        font-size: 0.84rem !important;
+        transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+    }
+    [data-testid="stSidebar"] [data-testid="stNumberInput"] input,
+    [data-testid="stSidebar"] [data-testid="stTextInput"] input {
+        font-family: 'Spline Sans Mono', monospace !important;
+        font-size: 0.82rem !important;
+        font-variant-numeric: tabular-nums;
+    }
+    [data-testid="stSidebar"] [data-testid="stNumberInput"] button {
+        background-color: transparent !important;
+        color: var(--myco-on-surface-variant) !important;
+        border-left: 1px solid var(--myco-outline-variant) !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stNumberInput"] button:hover {
+        background-color: var(--myco-surface-mid) !important;
+        color: var(--myco-on-surface) !important;
+    }
+    [data-testid="stSidebar"] input:disabled,
+    [data-testid="stSidebar"] [data-baseweb="input"]:has(input:disabled) > div {
+        background-color: var(--myco-surface-mid) !important;
+        color: var(--myco-on-surface-variant) !important;
+        -webkit-text-fill-color: var(--myco-on-surface-variant) !important;
+        opacity: 1 !important;
+    }
+    [data-testid="stSidebar"] input:focus,
+    [data-testid="stSidebar"] [data-baseweb="select"] > div:focus-within,
+    [data-testid="stSidebar"] [data-baseweb="input"] > div:focus-within {
+        border-color: var(--myco-primary) !important;
+    }
+
+    /* Sidebar Accordion (hairline divider style matching Stitch) */
+    [data-testid="stSidebar"] [data-testid="stExpander"] {
+        background-color: transparent !important;
+        border: none !important;
+        border-top: 1px solid var(--myco-outline-variant) !important;
+        border-radius: 0 !important;
+        padding-top: 0.25rem;
+    }
+    [data-testid="stSidebar"] [data-testid="stExpander"] summary {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+        font-family: 'Commissioner', sans-serif !important;
+        font-size: 0.78rem !important;
+        font-weight: 500 !important;
+        color: var(--myco-on-surface) !important;
+    }
+    .myco-sidebar-divider {
+        border-top: 1px solid var(--myco-outline-variant);
+        margin: 0.35rem 0 0.35rem 0;
+    }
+
+    /* Primary & Secondary Buttons */
+    button[kind="primary"] {
+        background-color: var(--myco-primary) !important;
+        color: #FFFFFF !important;
+        border: 1px solid var(--myco-primary) !important;
+        border-radius: 8px !important;
+        font-family: 'Commissioner', sans-serif !important;
+        font-weight: 500 !important;
+        transition: background-color 120ms ease-out !important;
+    }
+    button[kind="primary"]:hover {
+        background-color: var(--myco-primary-container) !important;
+        border-color: var(--myco-primary-container) !important;
+    }
+    button[kind="secondary"] {
+        background-color: var(--myco-surface-lowest) !important;
+        color: var(--myco-on-surface) !important;
+        border: 1px solid var(--myco-outline-variant) !important;
+        border-radius: 8px !important;
+        font-family: 'Commissioner', sans-serif !important;
+        font-weight: 500 !important;
+        transition: background-color 120ms ease-out !important;
+    }
+    button[kind="secondary"]:hover {
+        background-color: var(--myco-surface-mid) !important;
+        border-color: var(--myco-outline) !important;
+    }
+
+    /* Equal-height columns & Metric KPI Cards */
+    [data-testid="stHorizontalBlock"] {
+        align-items: stretch !important;
+    }
+    [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > div,
+    [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > div > [data-testid="stVerticalBlock"],
+    [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > div > [data-testid="stVerticalBlock"] > [data-testid="element-container"] {
+        height: 100%;
+    }
+    [data-testid="stMetric"] {
+        background-color: var(--myco-surface-lowest);
+        border: 1px solid var(--myco-outline-variant);
+        border-radius: 8px;
+        padding: 1rem 1.15rem;
+        height: 100%;
+        min-height: 124px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+    }
+    [data-testid="stMetricLabel"] {
+        font-family: 'Commissioner', sans-serif;
+        font-size: 0.78rem;
+        font-weight: 500;
+        color: var(--myco-on-surface-variant);
+    }
+    [data-testid="stMetricValue"] {
+        font-size: 1.55rem;
+        font-weight: 500;
+        color: var(--myco-on-surface);
+        letter-spacing: -0.02em;
+    }
+    [data-testid="stMetricDelta"] {
+        font-family: 'Commissioner', sans-serif;
+        font-size: 0.78rem;
+    }
+
+    /* Tabs */
+    [data-baseweb="tab-list"] {
+        gap: 0.5rem;
+        border-bottom: 1px solid var(--myco-outline-variant);
+        padding-bottom: 0;
+    }
+    [data-baseweb="tab"] {
+        font-family: 'Commissioner', sans-serif;
+        font-weight: 500;
+        font-size: 0.9rem;
+        color: var(--myco-on-surface-variant);
+        padding: 0.55rem 0.9rem;
+        border-radius: 6px 6px 0 0;
+        transition: color 120ms ease-out, background-color 120ms ease-out;
+    }
+    [data-baseweb="tab"]:hover {
+        color: var(--myco-on-surface);
+        background-color: var(--myco-surface-mid);
+    }
+    [aria-selected="true"][data-baseweb="tab"] {
+        color: var(--myco-primary) !important;
+        font-weight: 600 !important;
+    }
+    [data-baseweb="tab-highlight"] {
+        background-color: var(--myco-primary) !important;
+        height: 2px !important;
+    }
+
+    /* Expanders & Bordered Chart Cards */
+    [data-testid="stExpander"] {
+        background-color: var(--myco-surface-low);
+        border: 1px solid var(--myco-outline-variant) !important;
+        border-radius: 8px !important;
+    }
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: var(--myco-surface-lowest);
+        border: 1px solid var(--myco-outline-variant) !important;
+        border-radius: 8px !important;
+        padding: 1rem 1.15rem !important;
+    }
+    .myco-chart-title {
+        font-family: 'Archivo', sans-serif;
+        font-size: 0.96rem;
+        font-weight: 600;
+        color: var(--myco-on-surface);
+        letter-spacing: -0.01em;
+        margin: 0 0 0.5rem 0;
+    }
+
+    /* Quiet Top Utility Bar */
+    .myco-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        padding: 0.55rem 0.9rem;
+        margin-bottom: 1rem;
+        background-color: var(--myco-surface-low);
+        border: 1px solid var(--myco-outline-variant);
+        border-radius: 8px;
+    }
+    .myco-topbar-left {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+    }
+    .myco-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 9999px;
+        background-color: var(--myco-primary-container);
+        display: inline-block;
+    }
+    .myco-topbar-brand {
+        font-family: 'Archivo', sans-serif;
+        font-weight: 600;
+        font-size: 0.98rem;
+        color: var(--myco-on-surface);
+    }
+    .myco-topbar-seed {
+        font-family: 'Spline Sans Mono', monospace;
+        font-size: 0.78rem;
+        color: var(--myco-on-surface-variant);
+        background-color: var(--myco-surface-mid);
+        border: 1px solid var(--myco-outline-variant);
+        border-radius: 6px;
+        padding: 0.1rem 0.45rem;
+    }
+    .myco-status-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.18rem 0.65rem;
+        border-radius: 9999px;
+        background-color: var(--myco-secondary-container);
+        color: var(--myco-on-secondary-container);
+        font-family: 'Commissioner', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 600;
+    }
+
+    /* Botanical Frosted Hero Header */
     .myco-banner {
-        background: linear-gradient(135deg, #111827 0%, #18181B 60%, #064E3B 100%);
-        border: 1px solid #27272A;
+        position: relative;
+        overflow: hidden;
+        background:
+            radial-gradient(circle at 12% 15%, rgba(208, 228, 218, 0.75) 0%, rgba(208, 228, 218, 0) 48%),
+            radial-gradient(circle at 88% 85%, rgba(138, 189, 169, 0.35) 0%, rgba(138, 189, 169, 0) 52%),
+            var(--myco-surface-low);
+        border: 1px solid var(--myco-outline-variant);
         border-radius: 12px;
-        padding: 1.15rem 1.4rem;
-        margin-bottom: 1.1rem;
+        padding: 1.5rem 1.75rem;
+        margin-bottom: 1.35rem;
     }
-    .myco-badge {
-        display: inline-block;
-        background: rgba(16, 185, 129, 0.14);
-        color: #34D399;
-        border: 1px solid rgba(52, 211, 153, 0.35);
-        border-radius: 999px;
-        font-size: 0.75rem;
-        font-weight: 600;
-        padding: 0.15rem 0.65rem;
-        letter-spacing: 0.03em;
-        margin-right: 0.45rem;
+    .myco-hero-grid {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 1.25rem;
     }
-    .myco-badge-warn {
-        display: inline-block;
-        background: rgba(245, 158, 11, 0.14);
-        color: #FBBF24;
-        border: 1px solid rgba(251, 191, 36, 0.35);
-        border-radius: 999px;
-        font-size: 0.75rem;
+    .myco-eyebrow {
+        font-family: 'Spline Sans Mono', monospace;
+        font-size: 0.74rem;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        color: var(--myco-primary-container);
+        margin-bottom: 0.4rem;
+    }
+    .myco-hero-title {
+        font-family: 'Archivo', sans-serif;
+        font-size: 2.1rem;
         font-weight: 600;
-        padding: 0.15rem 0.65rem;
+        line-height: 1.15;
+        letter-spacing: -0.03em;
+        color: var(--myco-primary);
+        margin: 0 0 0.25rem 0;
+    }
+    .myco-hero-subtitle {
+        font-family: 'Commissioner', sans-serif;
+        font-size: 0.95rem;
+        color: var(--myco-on-surface-variant);
+        margin: 0 0 0.65rem 0;
+    }
+    .myco-hero-desc {
+        font-family: 'Commissioner', sans-serif;
+        font-size: 0.85rem;
+        line-height: 1.5;
+        color: var(--myco-on-surface-variant);
+        max-width: 740px;
+        margin: 0;
+    }
+    .myco-hero-meta {
+        display: flex;
+        gap: 1.5rem;
+        flex-shrink: 0;
+    }
+    .myco-meta-item {
+        display: flex;
+        flex-direction: column;
+        gap: 0.15rem;
+    }
+    .myco-meta-label {
+        font-family: 'Spline Sans Mono', monospace;
+        font-size: 0.68rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--myco-on-surface-variant);
+    }
+    .myco-meta-val {
+        font-family: 'Spline Sans Mono', monospace;
+        font-size: 0.84rem;
+        font-weight: 500;
+        color: var(--myco-on-surface);
+    }
+
+    /* Section Header Bar */
+    .myco-section-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin: 0.35rem 0 0.85rem 0;
+    }
+    .myco-section-title {
+        font-family: 'Archivo', sans-serif;
+        font-size: 1.3rem;
+        font-weight: 600;
+        color: var(--myco-on-surface);
+        letter-spacing: -0.015em;
+        margin: 0;
+    }
+    .myco-section-cap {
+        font-family: 'Spline Sans Mono', monospace;
+        font-size: 0.78rem;
+        color: var(--myco-on-surface-variant);
+    }
+
+    /* Six-Zone Botanical Minimal Grid & Cards */
+    .zones-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-auto-rows: 1fr;
+        gap: 1rem;
+        margin-top: 0.75rem;
+        margin-bottom: 1rem;
+    }
+    @media (max-width: 1024px) {
+        .zones-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+    @media (max-width: 640px) {
+        .zones-grid {
+            grid-template-columns: 1fr;
+        }
     }
     .zone-card {
-        background-color: #18181B;
-        border: 1px solid #27272A;
-        border-radius: 10px;
-        padding: 0.9rem 1.0rem;
-        margin-bottom: 0.75rem;
-        transition: border-color 0.15s ease;
+        background-color: var(--myco-surface-lowest);
+        border: 1px solid var(--myco-outline-variant);
+        border-radius: 8px;
+        padding: 1.05rem 1.15rem;
+        height: 100%;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        transition: border-color 120ms ease-out;
     }
     .zone-card:hover {
-        border-color: #3F3F46;
+        border-color: var(--myco-primary);
     }
-    .zone-status-normal { color: #34D399; font-weight: 600; font-size: 0.78rem; }
-    .zone-status-warning { color: #FBBF24; font-weight: 600; font-size: 0.78rem; }
-    .zone-status-overflow { color: #F87171; font-weight: 700; font-size: 0.78rem; }
+    .zone-card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.5rem;
+    }
+    .zone-title {
+        font-family: 'Archivo', sans-serif;
+        font-weight: 600;
+        font-size: 0.98rem;
+        color: var(--myco-on-surface);
+        line-height: 1.3;
+    }
+    .zone-classes {
+        font-family: 'Commissioner', sans-serif;
+        font-size: 0.78rem;
+        color: var(--myco-on-surface-variant);
+        margin-top: 0.18rem;
+    }
+    .zone-classes code {
+        background-color: var(--myco-surface-mid);
+        color: var(--myco-on-surface);
+        padding: 0.08rem 0.35rem;
+        border-radius: 4px;
+        font-size: 0.74rem;
+    }
+    .zone-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.15rem 0.55rem;
+        border-radius: 9999px;
+        font-family: 'Commissioner', sans-serif;
+        font-size: 0.69rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        white-space: nowrap;
+    }
+    .zone-status-normal {
+        background-color: var(--myco-secondary-container);
+        color: var(--myco-on-secondary-container);
+    }
+    .zone-status-warning {
+        background-color: var(--myco-warning-container);
+        color: var(--myco-warning);
+    }
+    .zone-status-overflow {
+        background-color: var(--myco-error-container);
+        color: var(--myco-on-error-container);
+    }
     .bar-track {
         width: 100%;
-        height: 8px;
-        background-color: #27272A;
-        border-radius: 4px;
+        height: 6px;
+        background-color: var(--myco-surface-high);
+        border-radius: 9999px;
         overflow: hidden;
-        margin: 0.45rem 0;
+        margin: 0.75rem 0;
+    }
+    .zone-footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.35rem;
+        font-family: 'Spline Sans Mono', monospace;
+        font-size: 0.75rem;
+        font-variant-numeric: tabular-nums;
+    }
+    .zone-footer-used {
+        color: var(--myco-on-surface);
+        font-weight: 500;
+    }
+    .zone-footer-ceil {
+        color: var(--myco-on-surface-variant);
+    }
+
+    @media (max-width: 768px) {
+        .block-container {
+            padding-top: 1rem;
+            padding-left: 1rem;
+            padding-right: 1rem;
+        }
+        .myco-hero-title {
+            font-size: 1.65rem;
+        }
+        .myco-hero-meta {
+            gap: 1rem;
+        }
     }
     </style>
     """,
@@ -159,6 +651,7 @@ def _reset_all() -> None:
         st.session_state[key] = list(val) if isinstance(val, list) else val
     st.session_state["run_bundle"] = None
     st.session_state["last_error"] = None
+    st.session_state.pop("_just_ran", None)
 
 
 def _parse_decimal(raw: str, label: str) -> Decimal:
@@ -198,10 +691,6 @@ _init_session_state()
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.markdown("### Simulation Controls")
-    st.caption(
-        "Configure deterministic parameters and click **Run Simulation**. "
-        "UI interactions never re-run episodes or double-update conductance."
-    )
 
     mode_labels = {
         "changing": "5-Episode Changing Conditions",
@@ -279,7 +768,7 @@ with st.sidebar:
             help="Marginal distance weight in handling_weight + distance_weight * effective_distance.",
         )
 
-    btn_col1, btn_col2 = st.columns(2)
+    btn_col1, btn_col2 = st.columns([1.65, 1])
     with btn_col1:
         run_clicked = st.button("Run Simulation", type="primary", width="stretch")
     with btn_col2:
@@ -288,41 +777,21 @@ with st.sidebar:
 if run_clicked:
     try:
         req = _build_request_from_state()
-        bundle = execute_dashboard_experiment(req)
+        with st.spinner("Running 3-arm simulation..."):
+            bundle = execute_dashboard_experiment(req)
         st.session_state["run_bundle"] = bundle
         st.session_state["run_counter"] = int(st.session_state["run_counter"]) + 1
         st.session_state["last_error"] = None
+        st.session_state["_just_ran"] = True
     except (MycoSpaceError, ValueError, TypeError) as exc:
         st.session_state["last_error"] = str(exc)
+        st.session_state["_just_ran"] = False
+
+just_ran = bool(st.session_state.pop("_just_ran", False))
 
 # ---------------------------------------------------------------------------
 # Header & Synthetic Data / Simulation Assumptions Banner
 # ---------------------------------------------------------------------------
-st.markdown(
-    """
-    <div class="myco-banner">
-        <div style="margin-bottom: 0.4rem;">
-            <span class="myco-badge">NEXUS 2026 PROTOTYPE</span>
-            <span class="myco-badge">SYNTHETIC DATA</span>
-            <span class="myco-badge-warn">DETERMINISTIC SIMULATION</span>
-        </div>
-        <h2 style="margin: 0 0 0.25rem 0; color: #FAFAFA; font-weight: 700;">
-            MycoSpace — Bio-Inspired Adaptive Warehouse Optimization
-        </h2>
-        <p style="margin: 0; color: #A1A1AA; font-size: 0.92rem;">
-            All warehouse layouts, six-zone inventories, and 48-hour inbound/outbound event streams are
-            <strong>reproducible synthetic datasets</strong>. Each episode resets opening inventory to the
-            scenario's baseline snapshot, freezes route conductances during planning, evaluates physical travel
-            metrics on unscaled physical distances, and applies at most one post-episode counterfactual update.
-        </p>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-if st.session_state["last_error"]:
-    st.error(f"**Invalid Simulation Input:** {st.session_state['last_error']}")
-
 active_bundle: DashboardRunBundle | None = st.session_state["run_bundle"]
 
 # Compute live preview zone overview from current seed/threshold if no run bundle yet, or from active bundle
@@ -338,11 +807,63 @@ try:
         zone_rows = build_zone_overview(int(st.session_state["ctrl_seed"]), preview_thresh)
         overview_seed = int(st.session_state["ctrl_seed"])
         overview_thresh = preview_thresh
+    preview_warning_msg = None
 except (MycoSpaceError, ValueError, TypeError) as exc:
-    st.warning(f"Preview using default 95% threshold for Zone Overview ({exc})")
+    preview_warning_msg = f"Preview using default 95% threshold for Zone Overview ({exc})"
     zone_rows = build_zone_overview(LEARNING_DEFAULT_SEED, Decimal("95"))
     overview_seed = LEARNING_DEFAULT_SEED
     overview_thresh = Decimal("95")
+
+total_cap = sum((z.capacity_m3 for z in zone_rows), Decimal(0))
+total_occ = sum((z.occupied_m3 for z in zone_rows), Decimal(0))
+total_ceil = sum((z.planning_ceiling_m3 for z in zone_rows), Decimal(0))
+warn_zones = [z.zone_id for z in zone_rows if z.status in ("WARNING", "OVERFLOW")]
+
+regime_label = (
+    "5-Episode Adaptive"
+    if st.session_state["ctrl_mode"] == "changing"
+    else f"Stationary ({st.session_state['ctrl_episodes']} Ep)"
+)
+status_pill_text = (
+    f"Simulated {active_bundle.experiment.num_episodes} episodes"
+    if active_bundle is not None
+    else "Baseline ready"
+)
+
+st.markdown(
+    f"""
+    <div class="myco-banner">
+        <div class="myco-hero-grid">
+            <div>
+                <div class="myco-eyebrow">SYNTHETIC DATA · DETERMINISTIC SIMULATION · SEED {overview_seed}</div>
+                <h1 class="myco-hero-title">MycoSpace</h1>
+                <p class="myco-hero-subtitle">Bio-Inspired Adaptive Warehouse Optimization</p>
+            </div>
+            <div class="myco-hero-meta">
+                <div class="myco-meta-item">
+                    <span class="myco-meta-label">Regime</span>
+                    <span class="myco-meta-val">{regime_label}</span>
+                </div>
+                <div class="myco-meta-item">
+                    <span class="myco-meta-label">Baseline</span>
+                    <span class="myco-meta-val">{len(zone_rows)} Zones · {total_cap:.0f} m³</span>
+                </div>
+                <div class="myco-meta-item">
+                    <span class="myco-meta-label">Status</span>
+                    <span class="myco-status-pill">{status_pill_text}</span>
+                </div>
+            </div>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+if st.session_state["last_error"]:
+    st.error(f"**Invalid Simulation Input:** {st.session_state['last_error']}")
+
+if preview_warning_msg:
+    st.warning(preview_warning_msg)
 
 
 # ---------------------------------------------------------------------------
@@ -351,40 +872,44 @@ except (MycoSpaceError, ValueError, TypeError) as exc:
 def _render_zone_card(z: ZoneOverviewRow) -> str:
     pct_float = min(100.0, max(0.0, float(z.utilization_pct)))
     if z.status == "OVERFLOW":
-        bar_color = "#F87171"
+        bar_color = "#BA1A1A"
         badge_cls = "zone-status-overflow"
     elif z.status == "WARNING":
-        bar_color = "#FBBF24"
+        bar_color = "#8C5A00"
         badge_cls = "zone-status-warning"
     else:
-        bar_color = "#10B981"
+        bar_color = "#1B4D3E"
         badge_cls = "zone-status-normal"
 
     return (
         f'<div class="zone-card">'
-        f'  <div style="display:flex; justify-content:space-between; align-items:center;">'
-        f'    <span style="font-weight:700; color:#FAFAFA; font-size:0.98rem;">Zone {z.zone_id} · {z.name}</span>'
-        f'    <span class="{badge_cls}">{z.status}</span>'
-        f'  </div>'
-        f'  <div style="color:#A1A1AA; font-size:0.78rem; margin-top:0.15rem;">'
-        f'    Classes: <code>{z.storage_classes}</code>'
+        f'  <div class="zone-card-header">'
+        f'    <div>'
+        f'      <div class="zone-title">Zone {z.zone_id} · {z.name}</div>'
+        f'      <div class="zone-classes">Classes: <code>{z.storage_classes}</code></div>'
+        f'    </div>'
+        f'    <span class="zone-badge {badge_cls}">{z.status}</span>'
         f'  </div>'
         f'  <div class="bar-track">'
-        f'    <div style="width:{pct_float:.1f}%; height:100%; background:{bar_color};"></div>'
+        f'    <div style="width:{pct_float:.1f}%; height:100%; background:{bar_color}; border-radius:9999px;"></div>'
         f'  </div>'
-        f'  <div style="display:flex; justify-content:space-between; font-size:0.82rem; color:#E4E4E7;">'
-        f'    <span><strong>{z.occupied_m3:.2f}</strong> / {z.capacity_m3:.0f} m³ ({z.utilization_pct:.2f}%)</span>'
-        f'    <span style="color:#A1A1AA;">Ceiling ({z.planning_threshold_pct:.0f}%): {z.planning_ceiling_m3:.1f} m³</span>'
+        f'  <div class="zone-footer">'
+        f'    <span class="zone-footer-used">{z.occupied_m3:.2f} / {z.capacity_m3:.0f} m³ ({z.utilization_pct:.2f}%)</span>'
+        f'    <span class="zone-footer-ceil">Ceiling ({z.planning_threshold_pct:.0f}%): {z.planning_ceiling_m3:.1f} m³</span>'
         f'  </div>'
         f'</div>'
     )
 
 
-st.subheader(f"1. Synthetic Warehouse Overview — Six Zones (Seed {overview_seed})")
-total_cap = sum((z.capacity_m3 for z in zone_rows), Decimal(0))
-total_occ = sum((z.occupied_m3 for z in zone_rows), Decimal(0))
-total_ceil = sum((z.planning_ceiling_m3 for z in zone_rows), Decimal(0))
-warn_zones = [z.zone_id for z in zone_rows if z.status in ("WARNING", "OVERFLOW")]
+st.markdown(
+    f"""
+    <div class="myco-section-header">
+        <h2 class="myco-section-title">1. Synthetic Warehouse Overview — Six Zones (Seed {overview_seed})</h2>
+        <span class="myco-section-cap">Total Capacity: {total_cap:.2f} m³</span>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("Opening Occupied Volume", f"{total_occ:.2f} m³", f"of {total_cap:.0f} m³ physical capacity")
@@ -393,17 +918,20 @@ m2.metric(
     f"{(total_occ / total_cap * Decimal('100')):.2f}%",
     f"Threshold: {overview_thresh:.1f}% ({total_ceil:.1f} m³)",
 )
-m3.metric("Physical Free Capacity", f"{(total_cap - total_occ):.2f} m³")
+m3.metric(
+    "Physical Free Capacity",
+    f"{(total_cap - total_occ):.2f} m³",
+    f"Available across {len(zone_rows)} zones",
+    delta_color="off",
+)
 m4.metric(
     "Opening Threshold Warnings",
     str(len(warn_zones)),
     f"Zones: {', '.join(warn_zones)}" if warn_zones else "All 6 zones within ceiling",
 )
 
-grid_cols = st.columns(3)
-for idx, z_row in enumerate(zone_rows):
-    with grid_cols[idx % 3]:
-        st.markdown(_render_zone_card(z_row), unsafe_allow_html=True)
+zone_cards_html = "".join(_render_zone_card(z_row) for z_row in zone_rows)
+st.markdown(f'<div class="zones-grid">{zone_cards_html}</div>', unsafe_allow_html=True)
 
 with st.expander("View Tabular Six-Zone Capacity & Threshold Schedule", expanded=False):
     zone_df = pd.DataFrame(
@@ -440,11 +968,7 @@ with st.expander("Simulation Assumptions & Physical vs. Effective Distance Rules
 st.divider()
 
 if active_bundle is None:
-    st.info(
-        "Configure experiment parameters in the left sidebar and click **Run Simulation** "
-        "to execute the three-arm backend benchmark and inspect the Adaptive Network, Decision Details, "
-        "Strategy Comparison, and Learning History."
-    )
+    st.info("Click **Run Simulation** in the sidebar to run the benchmark.")
     st.stop()
 
 # ---------------------------------------------------------------------------
@@ -463,11 +987,21 @@ pressure_delta = final_learn_p - final_cost_p
 total_violations = sum(r.safety_violations for r in comp_rows)
 
 st.caption(
-    f"Active Run #{st.session_state['run_counter']} · Mode: **{req.mode}** · Seed: **{req.seed}** · "
-    f"Episodes: **{exp.num_episodes} × 48.0h** · C0={req.initial_conductance}, "
-    f"Bounds=[{req.min_conductance}, {req.max_conductance}], lr={req.learning_rate}, "
-    f"decay={req.decay_rate}, VD_ref={req.vd_reference_m4} m³·m"
+    f"Run #{st.session_state['run_counter']} · {req.mode} · Seed {req.seed} · {exp.num_episodes} × 48h"
 )
+
+if just_ran:
+    st.toast(
+        f"Simulation complete · Run #{st.session_state['run_counter']} "
+        f"({exp.num_episodes} episodes, Seed {req.seed})",
+        icon="✅",
+    )
+    st.success(
+        f"**Simulation complete** — Run #{st.session_state['run_counter']} · "
+        f"{exp.num_episodes} × 48h episodes (Seed {req.seed}) · "
+        f"Learning Ep {exp.num_episodes}: **{final_learn_p:.2f} m³·h** · "
+        f"{total_violations} safety violations"
+    )
 
 s1, s2, s3, s4 = st.columns(4)
 s1.metric(
@@ -485,6 +1019,8 @@ s2.metric(
 s3.metric(
     "Final Episode Unresolved Overflow (Learning)",
     f"{final_learn.evaluation.kpis.unresolved_overflow_m3:.2f} m³",
+    "Target: 0.00 m³",
+    delta_color="off",
 )
 s4.metric(
     "Safety & Constraint Violations (All Arms)",
@@ -493,12 +1029,42 @@ s4.metric(
     delta_color="normal" if total_violations == 0 else "inverse",
 )
 
+def _style_chart(chart: alt.Chart | alt.LayerChart) -> alt.Chart | alt.LayerChart:
+    """Apply MycoSpace Botanical Minimal light styling to an Altair chart."""
+    return (
+        chart.configure(background="transparent", padding={"left": 4, "right": 8, "top": 4, "bottom": 4})
+        .configure_view(stroke=None)
+        .configure_axis(
+            labelFont="Spline Sans Mono",
+            labelFontSize=11,
+            labelColor="#404945",
+            titleFont="Commissioner",
+            titleFontSize=12,
+            titleFontWeight=500,
+            titleColor="#404945",
+            gridColor="#EBE8E0",
+            domainColor="#C0C9C3",
+            tickColor="#C0C9C3",
+        )
+        .configure_legend(
+            labelFont="Commissioner",
+            labelFontSize=12,
+            labelColor="#1C1C17",
+            labelLimit=260,
+            columns=2,
+            titleFont="Commissioner",
+            titleFontSize=12,
+            titleColor="#404945",
+        )
+    )
+
+
 tab_compare, tab_network, tab_decisions, tab_history = st.tabs(
     [
-        "📊 Strategy Comparison",
-        "🕸️ Adaptive Network",
-        "📦 Decision Details",
-        "📈 Learning History",
+        "Strategy Comparison",
+        "Adaptive Network",
+        "Decision Details",
+        "Learning History",
     ]
 )
 
@@ -506,11 +1072,7 @@ tab_compare, tab_network, tab_decisions, tab_history = st.tabs(
 # Tab 1: Comparison (Cost-Aware vs MycoSpace No-Learning vs MycoSpace Learning)
 # ---------------------------------------------------------------------------
 with tab_compare:
-    st.subheader("Three-Arm Controlled Comparison (Simulated Results)")
-    st.caption(
-        "All three strategies receive identical starting inventory snapshots, external 48-hour events, "
-        "and route/capacity constraints on every episode. Travel metrics strictly report unscaled **physical** distances."
-    )
+    st.subheader("Strategy Comparison")
 
     comp_df = pd.DataFrame(
         [
@@ -543,56 +1105,66 @@ with tab_compare:
             ARM_LABELS["mycospace_ctrl"],
             ARM_LABELS["cost_aware"],
         ],
-        range=["#10B981", "#60A5FA", "#F59E0B"],
+        range=["#003629", "#50625B", "#8C5A00"],
     )
 
     with chart_c1:
-        pressure_chart = (
-            alt.Chart(comp_df)
-            .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
-            .encode(
-                x=alt.X("Episode:O", title="Episode"),
-                xOffset=alt.XOffset("Strategy Arm:N"),
-                y=alt.Y("Pressure (m³·h):Q", title="Time-Weighted Pressure (m³·h)"),
-                color=alt.Color("Strategy Arm:N", scale=arm_color_scale, legend=alt.Legend(orient="top")),
-                tooltip=[
-                    "Episode Label",
-                    "Strategy Arm",
-                    "Status",
-                    alt.Tooltip("Pressure (m³·h):Q", format=",.2f"),
-                    alt.Tooltip("Unresolved Overflow (m³):Q", format=",.2f"),
-                    "Actions",
-                ],
+        with st.container(border=True):
+            st.markdown(
+                '<div class="myco-chart-title">48-Hour Warehouse Pressure by Episode & Arm (Lower is Better)</div>',
+                unsafe_allow_html=True,
             )
-            .properties(height=300, title="48-Hour Warehouse Pressure by Episode & Arm (Lower is Better)")
-        )
-        st.altair_chart(pressure_chart, width="stretch")
+            pressure_chart = (
+                alt.Chart(comp_df)
+                .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
+                .encode(
+                    x=alt.X("Episode:O", title="Episode"),
+                    xOffset=alt.XOffset("Strategy Arm:N"),
+                    y=alt.Y("Pressure (m³·h):Q", title="Time-Weighted Pressure (m³·h)"),
+                    color=alt.Color("Strategy Arm:N", scale=arm_color_scale, legend=alt.Legend(orient="top")),
+                    tooltip=[
+                        "Episode Label",
+                        "Strategy Arm",
+                        "Status",
+                        alt.Tooltip("Pressure (m³·h):Q", format=",.2f"),
+                        alt.Tooltip("Unresolved Overflow (m³):Q", format=",.2f"),
+                        "Actions",
+                    ],
+                )
+                .properties(height=300)
+            )
+            st.altair_chart(_style_chart(pressure_chart), width="stretch")
 
     with chart_c2:
-        vd_chart = (
-            alt.Chart(comp_df)
-            .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
-            .encode(
-                x=alt.X("Episode:O", title="Episode"),
-                xOffset=alt.XOffset("Strategy Arm:N"),
-                y=alt.Y(
-                    "Physical Volume-Distance (m³·m):Q",
-                    title="Physical Volume-Distance (m³·m)",
-                ),
-                color=alt.Color("Strategy Arm:N", scale=arm_color_scale, legend=alt.Legend(orient="top")),
-                tooltip=[
-                    "Episode Label",
-                    "Strategy Arm",
-                    alt.Tooltip("Volume Moved (m³):Q", format=",.2f"),
-                    alt.Tooltip("Physical Distance (m):Q", format=",.1f"),
-                    alt.Tooltip("Physical Volume-Distance (m³·m):Q", format=",.1f"),
-                ],
+        with st.container(border=True):
+            st.markdown(
+                '<div class="myco-chart-title">Physical Volume-Distance Moved (Unscaled Physical Meters)</div>',
+                unsafe_allow_html=True,
             )
-            .properties(height=300, title="Physical Volume-Distance Moved (Unscaled Physical Meters)")
-        )
-        st.altair_chart(vd_chart, width="stretch")
+            vd_chart = (
+                alt.Chart(comp_df)
+                .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
+                .encode(
+                    x=alt.X("Episode:O", title="Episode"),
+                    xOffset=alt.XOffset("Strategy Arm:N"),
+                    y=alt.Y(
+                        "Physical Volume-Distance (m³·m):Q",
+                        title="Physical Volume-Distance (m³·m)",
+                    ),
+                    color=alt.Color("Strategy Arm:N", scale=arm_color_scale, legend=alt.Legend(orient="top")),
+                    tooltip=[
+                        "Episode Label",
+                        "Strategy Arm",
+                        alt.Tooltip("Volume Moved (m³):Q", format=",.2f"),
+                        alt.Tooltip("Physical Distance (m):Q", format=",.1f"),
+                        alt.Tooltip("Physical Volume-Distance (m³·m):Q", format=",.1f"),
+                    ],
+                )
+                .properties(height=300)
+            )
+            st.altair_chart(_style_chart(vd_chart), width="stretch")
 
-    st.markdown("#### Cumulative Totals Across All Episodes")
+    st.markdown("#### Cumulative Totals")
     agg_df = (
         comp_df.groupby("Strategy Arm", as_index=False)[
             [
@@ -609,7 +1181,7 @@ with tab_compare:
     )
     st.dataframe(agg_df, width="stretch", hide_index=True)
 
-    st.markdown("#### Per-Episode Detailed Comparison Table")
+    st.markdown("#### Per-Episode Breakdown")
     st.dataframe(
         comp_df.drop(columns=["Episode Label"]),
         width="stretch",
@@ -620,7 +1192,7 @@ with tab_compare:
 # Tab 2: Adaptive Network (Directed Routes, Physical vs Effective, Blocked, Before/After)
 # ---------------------------------------------------------------------------
 with tab_network:
-    st.subheader("Directed Route Conductance & Blocked-Route State (Learning Arm)")
+    st.subheader("Route Conductance (Learning Arm)")
     ep_options = list(range(exp.num_episodes))
     selected_net_ep = st.selectbox(
         "Inspect Episode",
@@ -649,11 +1221,7 @@ with tab_network:
     )
 
     if blocked_in_ep:
-        st.warning(
-            f"**Blocked Routes Excluded in Episode {selected_net_ep + 1}:** "
-            f"`{', '.join(blocked_in_ep)}` — strictly unusable for routing regardless of conductance; "
-            f"effective distance is reported as `BLOCKED (Unusable)` while physical distance is preserved."
-        )
+        st.warning(f"Blocked in Episode {selected_net_ep + 1}: `{', '.join(blocked_in_ep)}`")
 
     net_df = pd.DataFrame(
         [
@@ -695,32 +1263,37 @@ with tab_network:
         ba_records.append({"Route": label, "Stage": "1. Before Episode (Frozen)", "Conductance": float(r.conductance_before)})
         ba_records.append({"Route": label, "Stage": "2. After Post-Episode Update", "Conductance": float(r.conductance_after)})
     ba_df = pd.DataFrame(ba_records)
-    ba_chart = (
-        alt.Chart(ba_df)
-        .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
-        .encode(
-            x=alt.X("Route:N", title="Directed Route", sort=None),
-            xOffset=alt.XOffset("Stage:N"),
-            y=alt.Y("Conductance:Q", title="Conductance C"),
-            color=alt.Color(
-                "Stage:N",
-                scale=alt.Scale(
-                    domain=["1. Before Episode (Frozen)", "2. After Post-Episode Update"],
-                    range=["#52525B", "#10B981"],
-                ),
-                legend=alt.Legend(orient="top"),
-            ),
-            tooltip=["Route", "Stage", alt.Tooltip("Conductance:Q", format=".4f")],
+    with st.container(border=True):
+        st.markdown(
+            f'<div class="myco-chart-title">Episode {selected_net_ep + 1} Conductance: Frozen Snapshot Before vs. Post-Episode Update</div>',
+            unsafe_allow_html=True,
         )
-        .properties(height=280, title=f"Episode {selected_net_ep + 1} Conductance: Frozen Snapshot Before vs. Post-Episode Update")
-    )
-    st.altair_chart(ba_chart, width="stretch")
+        ba_chart = (
+            alt.Chart(ba_df)
+            .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
+            .encode(
+                x=alt.X("Route:N", title="Directed Route", sort=None),
+                xOffset=alt.XOffset("Stage:N"),
+                y=alt.Y("Conductance:Q", title="Conductance C"),
+                color=alt.Color(
+                    "Stage:N",
+                    scale=alt.Scale(
+                        domain=["1. Before Episode (Frozen)", "2. After Post-Episode Update"],
+                        range=["#C0C9C3", "#1B4D3E"],
+                    ),
+                    legend=alt.Legend(orient="top"),
+                ),
+                tooltip=["Route", "Stage", alt.Tooltip("Conductance:Q", format=".4f")],
+            )
+            .properties(height=280)
+        )
+        st.altair_chart(_style_chart(ba_chart), width="stretch")
 
 # ---------------------------------------------------------------------------
 # Tab 3: Decision Details (Real Plan Actions, No-Move & Infeasible Outcomes)
 # ---------------------------------------------------------------------------
 with tab_decisions:
-    st.subheader("Plan Decision Details & Outcome Inspection")
+    st.subheader("Decision Details")
     d_col1, d_col2 = st.columns(2)
     with d_col1:
         selected_dec_ep = st.selectbox(
@@ -745,22 +1318,17 @@ with tab_decisions:
     kpis = arm_ep.evaluation.kpis
 
     if status is PlanStatus.NO_MOVE:
-        st.success(
-            "**Outcome: NO_MOVE** — All zones remained at or below their operational planning "
-            "threshold across the 48-hour horizon. The no-move decision gate prevented unnecessary handling."
-        )
+        st.success("**Outcome: NO_MOVE** — All zones within threshold; no moves needed.")
     elif status is PlanStatus.FEASIBLE:
         st.info(
-            f"**Outcome: FEASIBLE** — Planned **{kpis.action_count}** action(s) "
-            f"({kpis.direct_putaway_count} direct putaway, {kpis.relocation_count} relocation) moving "
-            f"**{arm_ep.total_moved_volume_m3:.2f} m³** across **{kpis.total_travel_distance_m:.1f} m** physical route "
-            f"distance with **0.00 m³** unresolved physical overflow and **{kpis.constraint_violation_count}** safety violations."
+            f"**Outcome: FEASIBLE** — {kpis.action_count} action(s) · "
+            f"{arm_ep.total_moved_volume_m3:.2f} m³ · {kpis.total_travel_distance_m:.1f} m · "
+            f"{kpis.constraint_violation_count} violations"
         )
     else:
         st.error(
-            f"**Outcome: INFEASIBLE** — Available compatible destination capacity or unblocked routes could not "
-            f"fully absorb peak physical volume (unresolved overflow: **{kpis.unresolved_overflow_m3:.2f} m³**, "
-            f"safety violations: **{kpis.constraint_violation_count}**)."
+            f"**Outcome: INFEASIBLE** — Unresolved overflow: {kpis.unresolved_overflow_m3:.2f} m³ · "
+            f"{kpis.constraint_violation_count} violations"
         )
 
     for note in notes:
@@ -801,7 +1369,7 @@ with tab_decisions:
 # Tab 4: Learning History (Conductance Across Episodes)
 # ---------------------------------------------------------------------------
 with tab_history:
-    st.subheader("Conductance Trajectory Across Episodes (Learning Arm)")
+    st.subheader("Conductance Trajectory")
     only_active = st.checkbox(
         "Show only routes whose conductance changed from initial C0",
         value=True,
@@ -826,36 +1394,47 @@ with tab_history:
         ]
     )
 
-    line_chart = (
-        alt.Chart(hist_df)
-        .mark_line(point=alt.OverlayMarkDef(size=65, filled=True), strokeWidth=2.5)
-        .encode(
-            x=alt.X(
-                "Episode Step:O",
-                title="Episode Step (0 = Initial C0, 1..N = Post-Episode Conductance)",
-            ),
-            y=alt.Y(
-                "Conductance:Q",
-                title="Conductance C",
-                scale=alt.Scale(zero=False),
-            ),
-            color=alt.Color("Route:N", legend=alt.Legend(orient="top")),
-            tooltip=[
-                "Step",
-                "Route",
-                alt.Tooltip("Conductance:Q", format=".4f"),
-                alt.Tooltip("Physical Distance (m):Q", format=".1f"),
-                alt.Tooltip("Unblocked Effective Distance (m):Q", format=".2f"),
-            ],
+    with st.container(border=True):
+        st.markdown(
+            '<div class="myco-chart-title">Directed Route Conductance Evolution Across Episodes</div>',
+            unsafe_allow_html=True,
         )
-        .properties(height=340, title="Directed Route Conductance Evolution Across Episodes")
-    )
-    c0_rule = (
-        alt.Chart(pd.DataFrame({"C0": [float(req.initial_conductance)]}))
-        .mark_rule(strokeDash=[5, 5], color="#71717A")
-        .encode(y="C0:Q")
-    )
-    st.altair_chart(line_chart + c0_rule, width="stretch")
+        line_chart = (
+            alt.Chart(hist_df)
+            .mark_line(point=alt.OverlayMarkDef(size=65, filled=True), strokeWidth=2.5)
+            .encode(
+                x=alt.X(
+                    "Episode Step:O",
+                    title="Episode Step (0 = Initial C0, 1..N = Post-Episode Conductance)",
+                ),
+                y=alt.Y(
+                    "Conductance:Q",
+                    title="Conductance C",
+                    scale=alt.Scale(zero=False),
+                ),
+                color=alt.Color(
+                    "Route:N",
+                    scale=alt.Scale(
+                        range=["#003629", "#1B4D3E", "#50625B", "#8C5A00", "#4C221C", "#2F6F5E", "#707974", "#8ABDA9"]
+                    ),
+                    legend=alt.Legend(orient="top"),
+                ),
+                tooltip=[
+                    "Step",
+                    "Route",
+                    alt.Tooltip("Conductance:Q", format=".4f"),
+                    alt.Tooltip("Physical Distance (m):Q", format=".1f"),
+                    alt.Tooltip("Unblocked Effective Distance (m):Q", format=".2f"),
+                ],
+            )
+            .properties(height=340)
+        )
+        c0_rule = (
+            alt.Chart(pd.DataFrame({"C0": [float(req.initial_conductance)]}))
+            .mark_rule(strokeDash=[5, 5], color="#707974")
+            .encode(y="C0:Q")
+        )
+        st.altair_chart(_style_chart(line_chart + c0_rule), width="stretch")
 
     with st.expander("View Conductance History Data Table", expanded=False):
         st.dataframe(
