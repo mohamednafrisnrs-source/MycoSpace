@@ -42,6 +42,13 @@ from .scenarios import (
     adaptive_learning_48h_scenario,
     changing_conditions_5ep_scenarios,
 )
+from .shelf_identification import (
+    ActionShelfRecommendation,
+    ShelfIdentificationStatus,
+    WarehouseShelfCatalog,
+    build_synthetic_shelf_catalog,
+    identify_shelves_for_evaluation,
+)
 from .synthetic import build_synthetic_inventory
 
 EXPERIMENT_MODES = ("changing", "stationary")
@@ -226,6 +233,65 @@ class ConductanceHistoryPoint:
     physical_distance_m: Decimal
     conductance: Decimal
     effective_distance_m: Decimal
+
+
+@dataclass(frozen=True)
+class ShelfRecommendationRow:
+    """UI presentation row for one post-planning shelf identification result."""
+
+    action_id: str
+    action_type: str
+    sku_id: str
+    storage_class: str
+    target_zone_id: str
+    rack_id: str
+    shelf_id: str
+    location_path: str
+    quantity: int
+    required_volume_m3: Decimal | None
+    required_weight_kg: Decimal | None
+    remaining_shelf_volume_m3: Decimal | None
+    remaining_shelf_weight_kg: Decimal | None
+    status: str
+    explanation: str
+    is_synthetic_shelf_data: bool
+
+
+@dataclass(frozen=True)
+class ShelfDirectoryRow:
+    """UI presentation row for one synthetic Zone -> Rack -> Shelf bay definition."""
+
+    zone_id: str
+    rack_id: str
+    shelf_id: str
+    level: int
+    dimensions_label: str
+    capacity_m3: Decimal
+    opening_occupied_m3: Decimal
+    opening_free_m3: Decimal
+    max_weight_kg: Decimal
+    opening_weight_kg: Decimal
+    storage_classes: str
+    data_source: str
+
+
+@dataclass(frozen=True)
+class ShelfIdentificationView:
+    """Immutable view model for the Phase 4.5 Shelf Identification dashboard tab."""
+
+    plan_status: PlanStatus
+    overall_status: str
+    identification_executed: bool
+    skipped_reason: str | None
+    is_synthetic_shelf_data: bool
+    catalog_label: str
+    verified_checks: tuple[str, ...]
+    assigned_count: int
+    no_suitable_shelf_count: int
+    unverified_count: int
+    skipped_count: int
+    rows: tuple[ShelfRecommendationRow, ...]
+    directory_rows: tuple[ShelfDirectoryRow, ...]
 
 
 @dataclass(frozen=True)
@@ -596,3 +662,168 @@ def extract_conductance_history(
                 )
             )
     return tuple(points)
+
+
+def _format_shelf_explanation(rec: ActionShelfRecommendation) -> str:
+    if rec.status is not ShelfIdentificationStatus.NO_SUITABLE_SHELF or not rec.shelf_rejections:
+        return rec.reason
+    code_counts: dict[str, int] = {}
+    for codes in rec.shelf_rejections.values():
+        for code in codes:
+            code_counts[code.value] = code_counts.get(code.value, 0) + 1
+    summary = ", ".join(f"{k} ({v})" for k, v in sorted(code_counts.items()))
+    return f"{rec.reason} Rejected shelves: {summary}."
+
+
+def extract_shelf_identification(
+    bundle: DashboardRunBundle,
+    arm_key: str,
+    episode_index: int,
+    *,
+    catalog: WarehouseShelfCatalog | None = None,
+) -> ShelfIdentificationView:
+    """Run post-planning shelf identification on an episode's real evaluation and snapshot."""
+    ep_res = get_arm_episode(bundle, arm_key, episode_index)
+    spec = bundle.scenarios[episode_index]
+    snapshot = spec.planning_input.snapshot
+    layout = spec.planning_input.layout
+    plan = ep_res.evaluation.plan
+
+    shelf_catalog = (
+        catalog
+        if catalog is not None
+        else build_synthetic_shelf_catalog(snapshot, seed=bundle.request.seed)
+    )
+    result = identify_shelves_for_evaluation(
+        ep_res.evaluation,
+        layout,
+        shelf_catalog,
+        snapshot=snapshot,
+    )
+
+    rows: list[ShelfRecommendationRow] = []
+    skipped_count = 0
+
+    if not result.identification_executed:
+        # Expose any non-executed actions on rejected/infeasible plans explicitly as SKIPPED_NON_FEASIBLE
+        raw_actions = [*plan.relocations, *plan.direct_putaways]
+        skipped_count = len(raw_actions)
+        for act in raw_actions:
+            is_dp = hasattr(act, "event_id")
+            sku_class = (
+                layout.sku(act.sku_id).storage_class.value
+                if act.sku_id in layout.skus
+                else "unknown"
+            )
+            vol = (
+                layout.sku(act.sku_id).volume_for(act.quantity)
+                if act.sku_id in layout.skus
+                else None
+            )
+            rows.append(
+                ShelfRecommendationRow(
+                    action_id=act.action_id,
+                    action_type="Direct Putaway" if is_dp else "Relocation",
+                    sku_id=act.sku_id,
+                    storage_class=sku_class,
+                    target_zone_id=act.target_zone_id,
+                    rack_id="—",
+                    shelf_id="—",
+                    location_path=f"Zone {act.target_zone_id} → — → —",
+                    quantity=act.quantity,
+                    required_volume_m3=vol,
+                    required_weight_kg=None,
+                    remaining_shelf_volume_m3=None,
+                    remaining_shelf_weight_kg=None,
+                    status=ShelfIdentificationStatus.SKIPPED_NON_FEASIBLE.value,
+                    explanation=result.skipped_reason
+                    or "Parent plan is not feasible; shelf identification skipped.",
+                    is_synthetic_shelf_data=result.is_synthetic_shelf_data,
+                )
+            )
+        overall_status = ShelfIdentificationStatus.SKIPPED_NON_FEASIBLE.value
+    else:
+        for rec in result.recommendations:
+            act_label = "Direct Putaway" if rec.action_type == "direct_putaway" else "Relocation"
+            sku_class = (
+                layout.sku(rec.sku_id).storage_class.value
+                if rec.sku_id in layout.skus
+                else "unknown"
+            )
+            rack_str = rec.rack_id or "—"
+            shelf_str = rec.shelf_id or "—"
+            loc_path = f"Zone {rec.target_zone_id} → {rack_str} → {shelf_str}"
+            alloc = rec.allocation
+            if rec.status is ShelfIdentificationStatus.SKIPPED_NON_FEASIBLE:
+                skipped_count += 1
+            rows.append(
+                ShelfRecommendationRow(
+                    action_id=rec.action_id,
+                    action_type=act_label,
+                    sku_id=rec.sku_id,
+                    storage_class=sku_class,
+                    target_zone_id=rec.target_zone_id,
+                    rack_id=rack_str,
+                    shelf_id=shelf_str,
+                    location_path=loc_path,
+                    quantity=rec.quantity,
+                    required_volume_m3=rec.required_volume_m3,
+                    required_weight_kg=rec.required_weight_kg,
+                    remaining_shelf_volume_m3=(
+                        alloc.remaining_shelf_volume_m3 if alloc is not None else None
+                    ),
+                    remaining_shelf_weight_kg=(
+                        alloc.remaining_shelf_weight_kg if alloc is not None else None
+                    ),
+                    status=rec.status.value,
+                    explanation=_format_shelf_explanation(rec),
+                    is_synthetic_shelf_data=rec.is_synthetic_shelf_data,
+                )
+            )
+
+        if result.unverified_count > 0:
+            overall_status = ShelfIdentificationStatus.UNVERIFIED.value
+        elif result.no_suitable_shelf_count > 0:
+            overall_status = ShelfIdentificationStatus.NO_SUITABLE_SHELF.value
+        elif result.assigned_count > 0:
+            overall_status = ShelfIdentificationStatus.ASSIGNED.value
+        else:
+            overall_status = ShelfIdentificationStatus.SKIPPED_NON_FEASIBLE.value
+
+    directory_rows: list[ShelfDirectoryRow] = []
+    for zid in sorted(shelf_catalog.racks_by_zone):
+        for shelf in shelf_catalog.shelves_in_zone(zid):
+            d = shelf.dimensions_m
+            classes_str = ", ".join(sorted(c.value for c in shelf.allowed_storage_classes))
+            directory_rows.append(
+                ShelfDirectoryRow(
+                    zone_id=shelf.zone_id,
+                    rack_id=shelf.rack_id,
+                    shelf_id=shelf.shelf_id,
+                    level=shelf.level,
+                    dimensions_label=f"{d.length_m:.2f} × {d.width_m:.2f} × {d.height_m:.2f}",
+                    capacity_m3=shelf.capacity_m3,
+                    opening_occupied_m3=shelf.occupied_volume_m3,
+                    opening_free_m3=shelf.free_volume_m3,
+                    max_weight_kg=shelf.max_weight_kg,
+                    opening_weight_kg=shelf.occupied_weight_kg,
+                    storage_classes=classes_str,
+                    data_source="SYNTHETIC" if shelf.is_synthetic else "CONFIGURED",
+                )
+            )
+
+    return ShelfIdentificationView(
+        plan_status=result.plan_status,
+        overall_status=overall_status,
+        identification_executed=result.identification_executed,
+        skipped_reason=result.skipped_reason,
+        is_synthetic_shelf_data=result.is_synthetic_shelf_data,
+        catalog_label=result.catalog_label,
+        verified_checks=result.verified_checks,
+        assigned_count=result.assigned_count,
+        no_suitable_shelf_count=result.no_suitable_shelf_count,
+        unverified_count=result.unverified_count,
+        skipped_count=skipped_count,
+        rows=tuple(rows),
+        directory_rows=tuple(directory_rows),
+    )
