@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from types import MappingProxyType
 
+from .custom_warehouse import CompiledCustomWarehouse
 from .errors import ValidationError
 from .inventory import InventorySnapshot
 from .learning import (
@@ -302,6 +303,11 @@ class DashboardRunBundle:
     scenarios: tuple[EpisodeScenarioSpec, ...]
     experiment: LearningExperimentResult
     initial_zone_rows: tuple[ZoneOverviewRow, ...]
+    custom_shelf_catalog: WarehouseShelfCatalog | None = None
+    is_custom_mode: bool = False
+    custom_warehouse_name: str | None = None
+    gross_warehouse_volume_m3: Decimal | None = None
+    non_storage_volume_m3: Decimal | None = None
 
 
 def _with_request_overrides(
@@ -439,6 +445,79 @@ def execute_dashboard_experiment(request: ExperimentRequest) -> DashboardRunBund
         scenarios=specs,
         experiment=experiment,
         initial_zone_rows=zone_rows,
+    )
+
+
+def execute_custom_dashboard_experiment(
+    compiled: CompiledCustomWarehouse,
+    request: ExperimentRequest,
+) -> DashboardRunBundle:
+    """Execute a deterministic experiment on a validated user-configured custom warehouse.
+
+    Never falls back to synthetic warehouse generators.
+    """
+    frac = request.threshold_fraction
+    valid_blocked = frozenset(
+        rid for rid in request.extra_blocked_route_ids if rid in compiled.layout.routes
+    )
+
+    overridden_specs = tuple(
+        EpisodeScenarioSpec(
+            name=s.name,
+            planning_input=_with_request_overrides(
+                s.planning_input,
+                threshold_fraction=frac,
+                extra_blocked_route_ids=valid_blocked,
+            ),
+            window=s.window,
+        )
+        for s in compiled.episode_scenarios
+    )
+    if not overridden_specs:
+        raise ValidationError("Custom warehouse has no validated episode scenarios to simulate.")
+
+    if len(overridden_specs) == 1:
+        single = overridden_specs[0]
+        experiment = run_learning_experiment(
+            single.planning_input,
+            num_episodes=request.num_episodes,
+            window=single.window,
+            conductance_config=request.conductance_config,
+            reward_config=request.reward_config,
+            distance_weight=request.distance_weight,
+        )
+        specs = tuple(
+            EpisodeScenarioSpec(
+                name=f"custom_ep{ep}",
+                planning_input=single.planning_input,
+                window=single.window,
+            )
+            for ep in range(1, request.num_episodes + 1)
+        )
+    else:
+        specs = overridden_specs
+        experiment = run_scenario_sequence_experiment(
+            specs,
+            conductance_config=request.conductance_config,
+            reward_config=request.reward_config,
+            distance_weight=request.distance_weight,
+        )
+
+    zone_rows = build_zone_overview(
+        seed=0,
+        threshold_pct=request.threshold_pct,
+        snapshot=specs[0].planning_input.snapshot,
+    )
+    return DashboardRunBundle(
+        request=request,
+        scenarios=specs,
+        experiment=experiment,
+        initial_zone_rows=zone_rows,
+        custom_shelf_catalog=compiled.shelf_catalog,
+        is_custom_mode=True,
+        custom_warehouse_name=compiled.warehouse_name,
+        gross_warehouse_volume_m3=compiled.gross_volume_m3,
+        non_storage_volume_m3=compiled.non_storage_volume_m3,
     )
 
 
@@ -689,11 +768,16 @@ def extract_shelf_identification(
     layout = spec.planning_input.layout
     plan = ep_res.evaluation.plan
 
-    shelf_catalog = (
-        catalog
-        if catalog is not None
-        else build_synthetic_shelf_catalog(snapshot, seed=bundle.request.seed)
-    )
+    if catalog is not None:
+        shelf_catalog = catalog
+    elif bundle.custom_shelf_catalog is not None:
+        shelf_catalog = bundle.custom_shelf_catalog
+    elif bundle.is_custom_mode:
+        raise ValidationError(
+            "Custom Mode bundle is missing custom_shelf_catalog; refusing synthetic fallback."
+        )
+    else:
+        shelf_catalog = build_synthetic_shelf_catalog(snapshot, seed=bundle.request.seed)
     result = identify_shelves_for_evaluation(
         ep_res.evaluation,
         layout,
@@ -790,11 +874,34 @@ def extract_shelf_identification(
         else:
             overall_status = ShelfIdentificationStatus.SKIPPED_NON_FEASIBLE.value
 
+    # Include shelf-tagged opening snapshot stock when reporting opening shelf occupancy
+    snap_vol_by_shelf: dict[str, Decimal] = {}
+    snap_wt_by_shelf: dict[str, Decimal] = {}
+    for skey, qty in snapshot.quantities.items():
+        if qty <= 0 or skey.shelf_id is None:
+            continue
+        if skey.sku_id in layout.skus:
+            snap_vol_by_shelf[skey.shelf_id] = snap_vol_by_shelf.get(
+                skey.shelf_id, Decimal("0")
+            ) + layout.sku(skey.sku_id).volume_for(qty)
+        sp = shelf_catalog.item_specs.get(skey.sku_id)
+        if sp is not None and sp.unit_weight_kg is not None:
+            snap_wt_by_shelf[skey.shelf_id] = (
+                snap_wt_by_shelf.get(skey.shelf_id, Decimal("0")) + sp.unit_weight_kg * qty
+            )
+
     directory_rows: list[ShelfDirectoryRow] = []
     for zid in sorted(shelf_catalog.racks_by_zone):
         for shelf in shelf_catalog.shelves_in_zone(zid):
             d = shelf.dimensions_m
             classes_str = ", ".join(sorted(c.value for c in shelf.allowed_storage_classes))
+            open_occ_vol = shelf.occupied_volume_m3 + snap_vol_by_shelf.get(
+                shelf.shelf_id, Decimal("0")
+            )
+            open_free_vol = max(Decimal("0"), shelf.capacity_m3 - open_occ_vol)
+            open_occ_wt = shelf.occupied_weight_kg + snap_wt_by_shelf.get(
+                shelf.shelf_id, Decimal("0")
+            )
             directory_rows.append(
                 ShelfDirectoryRow(
                     zone_id=shelf.zone_id,
@@ -803,10 +910,10 @@ def extract_shelf_identification(
                     level=shelf.level,
                     dimensions_label=f"{d.length_m:.2f} × {d.width_m:.2f} × {d.height_m:.2f}",
                     capacity_m3=shelf.capacity_m3,
-                    opening_occupied_m3=shelf.occupied_volume_m3,
-                    opening_free_m3=shelf.free_volume_m3,
+                    opening_occupied_m3=open_occ_vol,
+                    opening_free_m3=open_free_vol,
                     max_weight_kg=shelf.max_weight_kg,
-                    opening_weight_kg=shelf.occupied_weight_kg,
+                    opening_weight_kg=open_occ_wt,
                     storage_classes=classes_str,
                     data_source="SYNTHETIC" if shelf.is_synthetic else "CONFIGURED",
                 )
