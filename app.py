@@ -32,6 +32,7 @@ from mycospace.ui_adapter import (
     ARM_LABELS,
     DashboardRunBundle,
     ExperimentRequest,
+    ShelfIdentificationView,
     ZoneOverviewRow,
     available_route_choices,
     build_zone_overview,
@@ -40,6 +41,7 @@ from mycospace.ui_adapter import (
     extract_conductance_history,
     extract_decision_details,
     extract_episode_routes,
+    extract_shelf_identification,
     get_arm_episode,
 )
 
@@ -487,6 +489,19 @@ st.markdown(
         font-size: 0.78rem;
         color: var(--myco-on-surface-variant);
     }
+    .myco-synth-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.16rem 0.55rem;
+        border-radius: 6px;
+        background-color: var(--myco-surface-mid);
+        color: var(--myco-on-surface-variant);
+        border: 1px solid var(--myco-outline-variant);
+        font-family: 'Spline Sans Mono', monospace;
+        font-size: 0.72rem;
+        font-weight: 500;
+        letter-spacing: 0.03em;
+    }
 
     /* Six-Zone Botanical Minimal Grid & Cards */
     .zones-grid {
@@ -644,6 +659,8 @@ def _init_session_state() -> None:
         st.session_state["run_counter"] = 0
     if "last_error" not in st.session_state:
         st.session_state["last_error"] = None
+    if "shelf_view_cache" not in st.session_state:
+        st.session_state["shelf_view_cache"] = {}
 
 
 def _reset_all() -> None:
@@ -651,6 +668,7 @@ def _reset_all() -> None:
         st.session_state[key] = list(val) if isinstance(val, list) else val
     st.session_state["run_bundle"] = None
     st.session_state["last_error"] = None
+    st.session_state["shelf_view_cache"] = {}
     st.session_state.pop("_just_ran", None)
 
 
@@ -781,6 +799,7 @@ if run_clicked:
             bundle = execute_dashboard_experiment(req)
         st.session_state["run_bundle"] = bundle
         st.session_state["run_counter"] = int(st.session_state["run_counter"]) + 1
+        st.session_state["shelf_view_cache"] = {}
         st.session_state["last_error"] = None
         st.session_state["_just_ran"] = True
     except (MycoSpaceError, ValueError, TypeError) as exc:
@@ -1059,11 +1078,12 @@ def _style_chart(chart: alt.Chart | alt.LayerChart) -> alt.Chart | alt.LayerChar
     )
 
 
-tab_compare, tab_network, tab_decisions, tab_history = st.tabs(
+tab_compare, tab_network, tab_decisions, tab_shelves, tab_history = st.tabs(
     [
         "Strategy Comparison",
         "Adaptive Network",
         "Decision Details",
+        "Shelf Identification",
         "Learning History",
     ]
 )
@@ -1366,7 +1386,182 @@ with tab_decisions:
         st.dataframe(act_df, width="stretch", hide_index=True)
 
 # ---------------------------------------------------------------------------
-# Tab 4: Learning History (Conductance Across Episodes)
+# Tab 4: Shelf Identification (Phase 4.5 Post-Planning Rack/Shelf Placement)
+# ---------------------------------------------------------------------------
+with tab_shelves:
+    st.markdown(
+        """
+        <div class="myco-section-header">
+            <h3 class="myco-section-title">Shelf Identification</h3>
+            <span class="myco-synth-tag">SYNTHETIC SHELF DATA</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Optional post-planning rack/shelf placement on synthetic demonstration bays. "
+        "Zone-level feasibility never guarantees shelf fit."
+    )
+
+    if (
+        "view_shelf_ep" in st.session_state
+        and st.session_state["view_shelf_ep"] not in range(exp.num_episodes)
+    ):
+        st.session_state["view_shelf_ep"] = exp.num_episodes - 1
+
+    sh_col1, sh_col2 = st.columns(2)
+    with sh_col1:
+        selected_shelf_ep = st.selectbox(
+            "Select Episode",
+            options=list(range(exp.num_episodes)),
+            index=exp.num_episodes - 1,
+            format_func=lambda idx: f"Episode {idx + 1} — {active_bundle.scenarios[idx].name}",
+            key="view_shelf_ep",
+        )
+    with sh_col2:
+        selected_shelf_arm = st.selectbox(
+            "Select Strategy Arm",
+            options=list(ARM_KEYS),
+            format_func=lambda k: ARM_LABELS[k],
+            key="view_shelf_arm",
+        )
+
+    shelf_cache: dict[tuple[int, str, int], ShelfIdentificationView] = st.session_state[
+        "shelf_view_cache"
+    ]
+    shelf_cache_key = (
+        int(st.session_state["run_counter"]),
+        str(selected_shelf_arm),
+        int(selected_shelf_ep),
+    )
+    if shelf_cache_key not in shelf_cache:
+        shelf_cache[shelf_cache_key] = extract_shelf_identification(
+            active_bundle,
+            str(selected_shelf_arm),
+            int(selected_shelf_ep),
+        )
+    shelf_view = shelf_cache[shelf_cache_key]
+
+    sk1, sk2, sk3, sk4 = st.columns(4)
+    sk1.metric(
+        "Zone Plan Status",
+        shelf_view.plan_status.value.upper(),
+        "Zone fit ≠ shelf fit",
+        delta_color="off",
+    )
+    sk2.metric(
+        "Assigned Shelves",
+        str(shelf_view.assigned_count),
+        (
+            f"of {len(shelf_view.rows)} action(s)"
+            if shelf_view.identification_executed
+            else "Identification skipped"
+        ),
+        delta_color="normal" if shelf_view.assigned_count > 0 else "off",
+    )
+    sk3.metric(
+        "No Suitable Shelf",
+        str(shelf_view.no_suitable_shelf_count),
+        "Capacity / dims / weight / class",
+        delta_color="inverse" if shelf_view.no_suitable_shelf_count > 0 else "off",
+    )
+    sk4.metric(
+        "Unverified / Skipped",
+        f"{shelf_view.unverified_count} / {shelf_view.skipped_count}",
+        "Missing specs / non-feasible",
+        delta_color="off",
+    )
+
+    if not shelf_view.identification_executed:
+        msg = (
+            f"**Shelf Outcome: SKIPPED_NON_FEASIBLE** — "
+            f"{shelf_view.skipped_reason or 'Parent plan is not feasible.'}"
+        )
+        if shelf_view.plan_status is PlanStatus.NO_MOVE:
+            st.info(msg)
+        else:
+            st.warning(msg)
+    elif shelf_view.unverified_count > 0:
+        st.warning(
+            f"**Shelf Outcome: UNVERIFIED** — {shelf_view.unverified_count} of "
+            f"{len(shelf_view.rows)} action(s) lack required physical item or shelf weight data; "
+            f"no placement was invented."
+        )
+    elif shelf_view.no_suitable_shelf_count > 0:
+        st.warning(
+            f"**Shelf Outcome: NO_SUITABLE_SHELF** — {shelf_view.no_suitable_shelf_count} of "
+            f"{len(shelf_view.rows)} zone-feasible action(s) could not fit any single shelf bay "
+            f"(assigned: {shelf_view.assigned_count})."
+        )
+    else:
+        st.success(
+            f"**Shelf Outcome: ASSIGNED** — All {shelf_view.assigned_count} action(s) matched "
+            f"verified synthetic Zone → Rack → Shelf locations without double-booking."
+        )
+
+    if not shelf_view.rows:
+        st.caption("No candidate move actions to assign to shelves in this plan.")
+    else:
+        shelf_df = pd.DataFrame(
+            [
+                {
+                    "Action ID": r.action_id,
+                    "Type": r.action_type,
+                    "SKU": f"{r.sku_id} ({r.storage_class})",
+                    "Zone → Rack → Shelf": r.location_path,
+                    "Quantity (units)": r.quantity,
+                    "Volume (m³)": (
+                        "—" if r.required_volume_m3 is None else f"{r.required_volume_m3:.2f}"
+                    ),
+                    "Weight (kg)": (
+                        "—" if r.required_weight_kg is None else f"{r.required_weight_kg:.2f}"
+                    ),
+                    "Fit Status": r.status,
+                    "Remaining Shelf Free": (
+                        "—"
+                        if r.remaining_shelf_volume_m3 is None
+                        or r.remaining_shelf_weight_kg is None
+                        else f"{r.remaining_shelf_volume_m3:.2f} m³ / {r.remaining_shelf_weight_kg:.2f} kg"
+                    ),
+                    "Data Source": "SYNTHETIC" if r.is_synthetic_shelf_data else "CONFIGURED",
+                    "Explanation": r.explanation,
+                }
+                for r in shelf_view.rows
+            ]
+        )
+        st.dataframe(shelf_df, width="stretch", hide_index=True)
+
+    with st.expander(
+        f"Inspect Synthetic Zone → Rack → Shelf Catalog ({shelf_view.catalog_label})",
+        expanded=False,
+    ):
+        st.caption(
+            f"Verified checks: `{', '.join(shelf_view.verified_checks)}`. "
+            "Does not claim 3D multi-item bin packing, center-of-gravity, or live WMS sensor verification."
+        )
+        dir_df = pd.DataFrame(
+            [
+                {
+                    "Zone": d.zone_id,
+                    "Rack ID": d.rack_id,
+                    "Shelf ID": d.shelf_id,
+                    "Level": d.level,
+                    "Clear Opening L×W×H (m)": d.dimensions_label,
+                    "Capacity (m³)": float(d.capacity_m3),
+                    "Opening Occupied (m³)": float(d.opening_occupied_m3),
+                    "Opening Free (m³)": float(d.opening_free_m3),
+                    "Max Weight (kg)": float(d.max_weight_kg),
+                    "Opening Weight (kg)": float(d.opening_weight_kg),
+                    "Classes": d.storage_classes,
+                    "Source": d.data_source,
+                }
+                for d in shelf_view.directory_rows
+            ]
+        )
+        st.dataframe(dir_df, width="stretch", hide_index=True)
+
+# ---------------------------------------------------------------------------
+# Tab 5: Learning History (Conductance Across Episodes)
 # ---------------------------------------------------------------------------
 with tab_history:
     st.subheader("Conductance Trajectory")

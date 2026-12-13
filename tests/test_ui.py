@@ -19,6 +19,11 @@ from mycospace.scenarios import (
     adaptive_learning_48h_scenario,
     changing_conditions_5ep_scenarios,
 )
+from mycospace.shelf_identification import (
+    SYNTHETIC_CATALOG_LABEL,
+    WarehouseShelfCatalog,
+    build_synthetic_shelf_catalog,
+)
 from mycospace.synthetic import build_synthetic_inventory
 from mycospace.ui_adapter import (
     ExperimentRequest,
@@ -29,6 +34,7 @@ from mycospace.ui_adapter import (
     extract_conductance_history,
     extract_decision_details,
     extract_episode_routes,
+    extract_shelf_identification,
 )
 
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -148,6 +154,65 @@ class TestUIAdapterBackendConsistency:
         assert [p.episode_step for p in steps_for_rab] == [0, 1, 2, 3, 4, 5]
         assert len(available_route_choices(11)) == 12
 
+    def test_shelf_identification_adapter_covers_assigned_no_shelf_unverified_and_skipped(self):
+        bundle = execute_dashboard_experiment(ExperimentRequest(mode="changing", seed=11))
+
+        # 1. Episode 5 (index 4): FEASIBLE -> 3 ASSIGNED actions into distinct Zone B shelves
+        ep5_view = extract_shelf_identification(bundle, "mycospace_learn", 4)
+        assert ep5_view.plan_status is PlanStatus.FEASIBLE
+        assert ep5_view.identification_executed
+        assert ep5_view.overall_status == "ASSIGNED"
+        assert ep5_view.assigned_count == 3
+        assert ep5_view.is_synthetic_shelf_data
+        assert ep5_view.catalog_label == SYNTHETIC_CATALOG_LABEL
+        assert len({r.shelf_id for r in ep5_view.rows}) == 3
+        assert all(r.location_path.startswith("Zone B → ZB-R") for r in ep5_view.rows)
+
+        # 2. Episode 3 (index 2): Zone plan is FEASIBLE, yet shelf fit is NO_SUITABLE_SHELF
+        ep3_view = extract_shelf_identification(bundle, "mycospace_learn", 2)
+        assert ep3_view.plan_status is PlanStatus.FEASIBLE
+        assert ep3_view.identification_executed
+        assert ep3_view.overall_status == "NO_SUITABLE_SHELF"
+        assert ep3_view.no_suitable_shelf_count == 1
+        assert ep3_view.rows[0].status == "NO_SUITABLE_SHELF"
+        assert ep3_view.rows[0].shelf_id == "—"
+
+        # 3. Episode 1 (index 0): NO_MOVE -> SKIPPED_NON_FEASIBLE
+        ep1_view = extract_shelf_identification(bundle, "mycospace_learn", 0)
+        assert ep1_view.plan_status is PlanStatus.NO_MOVE
+        assert not ep1_view.identification_executed
+        assert ep1_view.overall_status == "SKIPPED_NON_FEASIBLE"
+        assert ep1_view.rows == ()
+
+        # 4. INFEASIBLE plan -> SKIPPED_NON_FEASIBLE
+        infeas_bundle = execute_dashboard_experiment(
+            ExperimentRequest(
+                mode="stationary",
+                seed=11,
+                num_episodes=1,
+                extra_blocked_route_ids=frozenset({"R-AB", "R-AF"}),
+            )
+        )
+        inf_view = extract_shelf_identification(infeas_bundle, "mycospace_learn", 0)
+        assert inf_view.plan_status is PlanStatus.INFEASIBLE
+        assert not inf_view.identification_executed
+        assert inf_view.overall_status == "SKIPPED_NON_FEASIBLE"
+
+        # 5. Missing physical item specs -> explicit UNVERIFIED (never invents placement)
+        ep5_snap = bundle.scenarios[4].planning_input.snapshot
+        full_cat = build_synthetic_shelf_catalog(ep5_snap, seed=11)
+        cat_missing_specs = WarehouseShelfCatalog.build(
+            full_cat.racks.values(),
+            item_specs=(),
+            layout=ep5_snap.layout,
+        )
+        unv_view = extract_shelf_identification(
+            bundle, "mycospace_learn", 4, catalog=cat_missing_specs
+        )
+        assert unv_view.overall_status == "UNVERIFIED"
+        assert unv_view.unverified_count == 3
+        assert all(r.status == "UNVERIFIED" and r.shelf_id == "—" for r in unv_view.rows)
+
 
 class TestStreamlitAppExecution:
     def test_initial_render_run_rerender_isolation_and_reset(self):
@@ -209,3 +274,62 @@ class TestStreamlitAppExecution:
         assert not at.exception
         assert at.session_state["last_error"] is not None
         assert len(at.error) >= 1
+
+    def test_shelf_identification_tab_widgets_caching_rerun_isolation_and_reset(self):
+        at = AppTest.from_file(APP_PATH, default_timeout=30)
+        at.run()
+        assert not at.exception
+        assert at.session_state["shelf_view_cache"] == {}
+
+        # Run 5-episode Changing Conditions benchmark
+        run_btn = [b for b in at.sidebar.button if "Run Simulation" in b.label][0]
+        run_btn.click().run()
+        assert not at.exception
+        assert at.session_state["run_counter"] == 1
+        assert (1, "mycospace_learn", 4) in at.session_state["shelf_view_cache"]
+        cached_ep5 = at.session_state["shelf_view_cache"][(1, "mycospace_learn", 4)]
+        assert cached_ep5.overall_status == "ASSIGNED"
+        assert cached_ep5.assigned_count == 3
+
+        # Unrelated UI rerun reuses exact cached ShelfIdentificationView (no duplicate reservation)
+        at.checkbox(key="view_history_only_changed").set_value(False).run()
+        assert not at.exception
+        assert at.session_state["run_counter"] == 1
+        assert at.session_state["shelf_view_cache"][(1, "mycospace_learn", 4)] is cached_ep5
+
+        # Switch Shelf Identification tab to Episode 1 (NO_MOVE -> SKIPPED_NON_FEASIBLE)
+        at.selectbox(key="view_shelf_ep").set_value(0).run()
+        assert not at.exception
+        assert at.session_state["shelf_view_cache"][(1, "mycospace_learn", 0)].overall_status == (
+            "SKIPPED_NON_FEASIBLE"
+        )
+
+        # Switch Shelf Identification tab to Episode 3 (Zone FEASIBLE -> NO_SUITABLE_SHELF)
+        at.selectbox(key="view_shelf_ep").set_value(2).run()
+        assert not at.exception
+        assert at.session_state["shelf_view_cache"][(1, "mycospace_learn", 2)].overall_status == (
+            "NO_SUITABLE_SHELF"
+        )
+
+        # Switch strategy arm in Shelf Identification tab
+        at.selectbox(key="view_shelf_arm").set_value("cost_aware").run()
+        assert not at.exception
+        assert at.session_state["run_counter"] == 1
+        assert (1, "cost_aware", 2) in at.session_state["shelf_view_cache"]
+
+        # Re-running with fewer episodes (1 episode stationary) clamps view_shelf_ep safely and clears old cache
+        at.sidebar.selectbox(key="ctrl_mode").set_value("stationary").run()
+        at.sidebar.number_input(key="ctrl_episodes").set_value(1).run()
+        run_btn = [b for b in at.sidebar.button if "Run Simulation" in b.label][0]
+        run_btn.click().run()
+        assert not at.exception
+        assert at.session_state["run_counter"] == 2
+        assert (1, "mycospace_learn", 4) not in at.session_state["shelf_view_cache"]
+        assert (2, "cost_aware", 0) in at.session_state["shelf_view_cache"]
+
+        # Reset clears shelf_view_cache cleanly
+        reset_btn = [b for b in at.sidebar.button if b.label == "Reset"][0]
+        reset_btn.click().run()
+        assert not at.exception
+        assert at.session_state["run_bundle"] is None
+        assert at.session_state["shelf_view_cache"] == {}
